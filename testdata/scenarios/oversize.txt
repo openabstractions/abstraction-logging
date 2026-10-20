@@ -10,8 +10,7 @@
 # length of a shrunk line is not asserted, and must not be: two implementations
 # shrinking by different amounts both keep the rule, and pinning the number
 # would make one of them wrong for no reason.
-machine file
-auto A
+open A
 cap A 512
 record R 0
 msg R 8000
@@ -40,8 +39,7 @@ held A
 # so an implementation that halves by bytes splits a character on any machine,
 # whatever its framing costs. A line is UTF-8 or it is not the format this layer
 # claims to write.
-machine file
-auto B
+open B
 cap B 200
 record W 0
 msg W 511 wide
@@ -51,21 +49,20 @@ held B
 # A cap below the smallest record this layer can encode is refused, and the file
 # stays empty. Writing anyway would break the interleaving property for every
 # other writer sharing the file.
-machine file
-auto C
+open C
 cap C 32
 write C S
 held C
 
-# expect 6: ok where=file [LOG-S6]
-# expect 7: ok lines=1 over=0 marked=1 torn=0 [LOG-S6]
-# expect 9: ok where=file [LOG-S2]
-# expect 10: ok lines=2 over=0 marked=1 torn=0 [LOG-S6]
-# expect 14: ok where=file [LOG-S9]
-# expect 15: ok lines=3 over=0 marked=2 torn=0 [LOG-S9]
-# expect 17: ok where=file [LOG-S9]
-# expect 18: ok lines=4 over=0 marked=3 torn=0 [LOG-S9]
-# expect 24: ok where=file [LOG-R8]
-# expect 25: ok lines=1 over=0 marked=1 torn=0 [LOG-R8]
-# expect 29: refused [LOG-S10]
-# expect 30: ok lines=0 over=0 marked=0 torn=0 [LOG-S10]
+# expect 5: ok where=file [LOG-S6]
+# expect 6: ok lines=1 over=0 marked=1 torn=0 [LOG-S6]
+# expect 8: ok where=file [LOG-R1]
+# expect 9: ok lines=2 over=0 marked=1 torn=0 [LOG-S6]
+# expect 13: ok where=file [LOG-S9]
+# expect 14: ok lines=3 over=0 marked=2 torn=0 [LOG-S9]
+# expect 16: ok where=file [LOG-S9]
+# expect 17: ok lines=4 over=0 marked=3 torn=0 [LOG-S9]
+# expect 22: ok where=file [LOG-R8]
+# expect 23: ok lines=1 over=0 marked=1 torn=0 [LOG-R8]
+# expect 26: refused [LOG-S10]
+# expect 27: ok lines=0 over=0 marked=0 torn=0 [LOG-S10]

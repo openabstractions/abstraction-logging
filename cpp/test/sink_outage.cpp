@@ -1,6 +1,7 @@
 // AsyncHandler under a sink outage [LOG-S12, LOG-S13], including the shared
 // conformance/faults/sink-outage fixture every language runs.
 // Run: sink_outage <repository>/conformance/faults/sink-outage/sink-outage.json
+//      [<repository>/conformance/faults/sink-outage/oversized-record.json]
 #include "abstraction/logging/async_handler.hpp"
 
 #include <algorithm>
@@ -502,6 +503,174 @@ void hung_writer() {
     check(c.written == 100 && c.failed == 0 && !c.failing, "hung writer: final counts " + counts_text(c));
 }
 
+// conformance/faults/sink-outage/oversized-record.json [LOG-S12; ruling
+// 2026-11-24 generated-only 4(b)]: the record the transport refuses before
+// sending, for exceeding a frame, is counted failed and leaves the queue, and
+// both ordinary records around it arrive with no rebind and no transition.
+// The transport's own refusal of a frame over its limit, raised before it
+// connects or sends: a transport with a 16-byte limit given 17 bytes.
+void refuse_oversized_frame() {
+    abstraction::ipc::FrameTransport tiny("oa-logging-test-never-connected", 1000, 16);
+    tiny.write_frame(std::string(17, 'x'));
+}
+
+void run_oversized(const Json& fixture, bool reporter) {
+    const std::string mode = std::string("oversized record, ") + (reporter ? "default reporter" : "callbacks");
+    const Json& options = fixture.at("options");
+    const std::string refuse = fixture.at("refuse").text;
+    struct Refusing {
+        std::mutex mutex;
+        std::vector<std::string> delivered;
+        int rebinds = 0;
+    };
+    auto sink = std::make_shared<Refusing>();
+    logging::AsyncHandler::Writer writer = [sink, refuse](const logging::Record& record) {
+        if (record.msg == refuse) refuse_oversized_frame();
+        std::lock_guard<std::mutex> lock(sink->mutex);
+        sink->delivered.push_back(record.msg);
+    };
+    logging::AsyncHandler::Rebinder rebind = [sink, writer]() {
+        std::lock_guard<std::mutex> lock(sink->mutex);
+        ++sink->rebinds;
+        return writer;
+    };
+    logging::AsyncOptions async;
+    async.capacity = static_cast<std::size_t>(options.at("capacity").number);
+    async.initial_backoff = std::chrono::milliseconds(static_cast<long long>(options.at("initial_backoff_ms").number));
+    async.max_backoff = std::chrono::milliseconds(static_cast<long long>(options.at("max_backoff_ms").number));
+    async.program = options.at("program").text;
+    std::mutex mutex;
+    std::vector<std::string> transitions;
+    if (!reporter) {
+        async.on_failure = [&](std::exception_ptr, const logging::HandlerCounts&) {
+            std::lock_guard<std::mutex> lock(mutex);
+            transitions.push_back("failure");
+        };
+        async.on_overflow = [&](const logging::HandlerCounts&) {
+            std::lock_guard<std::mutex> lock(mutex);
+            transitions.push_back("overflow");
+        };
+        async.on_recovery = [&](const logging::HandlerCounts&) {
+            std::lock_guard<std::mutex> lock(mutex);
+            transitions.push_back("recovery");
+        };
+    }
+    auto captured = std::make_unique<CerrCapture>();
+    logging::HandlerCounts final;
+    std::vector<std::string> lines;
+    {
+        logging::AsyncHandler handler(writer, rebind, async);
+        int index = 0;
+        for (const Json& step : fixture.at("steps").items) {
+            const std::string where = mode + " step " + std::to_string(index++);
+            if (const Json* log = step.find("log")) {
+                for (const Json& message : log->items) handler.log(0, message.text);
+            } else if (step.find("close")) {
+                final = handler.close(5s);
+            } else if (step.at("await").text == "settled") {
+                check(eventually([&] {
+                    auto c = handler.counts();
+                    return c.queued == 0 && c.written + c.failed + c.abandoned == c.accepted;
+                }), where + ": settled");
+            } else {
+                check(false, where + ": unknown step");
+            }
+        }
+        lines = captured->lines();
+    }
+    captured.reset();
+    const Json& expect = fixture.at("expect");
+    check(counts_text(final) == counts_text(expect.at("counts")), mode + ": final counts " + counts_text(final));
+    check(final.last_error == "frame too large", mode + ": last error " + final.last_error);
+    std::vector<std::string> want;
+    for (const Json& message : expect.at("delivered").items) want.push_back(message.text);
+    {
+        std::lock_guard<std::mutex> lock(sink->mutex);
+        check(sink->delivered == want, mode + ": delivered records");
+        check(sink->rebinds == static_cast<int>(expect.at("rebinds").number), mode + ": rebinds " + std::to_string(sink->rebinds));
+    }
+    if (reporter) {
+        check(lines.empty() && expect.at("reporter").items.empty(), mode + ": reporter lines");
+    } else {
+        std::lock_guard<std::mutex> lock(mutex);
+        check(transitions.empty() && expect.at("transitions").items.empty(), mode + ": transitions");
+    }
+}
+
+// A record the codec refuses is counted failed and leaves the queue as well.
+void codec_refusal() {
+    std::mutex mutex;
+    std::vector<std::string> delivered;
+    logging::AsyncOptions async;
+    async.on_failure = [](std::exception_ptr, const logging::HandlerCounts&) { check(false, "codec refusal: a failure transition"); };
+    logging::AsyncHandler handler([&](const logging::Record& record) {
+        if (record.msg == "bad") throw logging::Refusal("bad_string", 0);
+        std::lock_guard<std::mutex> lock(mutex);
+        delivered.push_back(record.msg);
+    }, {}, async);
+    for (const char* message : {"one", "bad", "two"}) handler.log(0, message);
+    const auto c = handler.close(5s);
+    std::lock_guard<std::mutex> lock(mutex);
+    check(c.written == 2 && c.failed == 1 && !c.failing && delivered == std::vector<std::string>{"one", "two"},
+          "codec refusal: " + counts_text(c));
+}
+
+// Another InvalidArgument failure, one the transport does not assert happened
+// before sending, keeps its record and is retried [security review B1].
+void other_invalid_argument_is_retried() {
+    std::mutex mutex;
+    std::vector<std::string> delivered;
+    int failures_left = 1, rebinds = 0;
+    logging::AsyncOptions async;
+    async.initial_backoff = 5ms;
+    async.max_backoff = 10ms;
+    async.on_failure = [](std::exception_ptr, const logging::HandlerCounts&) {};
+    async.on_recovery = [](const logging::HandlerCounts&) {};
+    logging::AsyncHandler::Writer writer = [&](const logging::Record& record) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (record.msg == "one" && failures_left > 0) {
+            --failures_left;
+            throw abstraction::ipc::FrameError("frame too large", abstraction::ipc::Status::InvalidArgument);
+        }
+        delivered.push_back(record.msg);
+    };
+    logging::AsyncHandler handler(writer, [&]() {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++rebinds;
+        return writer;
+    }, async);
+    handler.log(0, "one");
+    const auto c = handler.close(5s);
+    std::lock_guard<std::mutex> lock(mutex);
+    check(c.written >= 1 && c.failed == 0 && rebinds >= 1 &&
+              std::find(delivered.begin(), delivered.end(), "one") != delivered.end(),
+          "other InvalidArgument: retried, " + counts_text(c));
+}
+
+// write() cuts a message over max_message_bytes on a UTF-8 character boundary
+// and marks the record truncated [LOG-R8; ruling 2026-11-24 generated-only 4(c)].
+void message_cut() {
+    std::mutex mutex;
+    std::vector<logging::Record> delivered;
+    logging::AsyncHandler handler([&](const logging::Record& record) {
+        std::lock_guard<std::mutex> lock(mutex);
+        delivered.push_back(record);
+    });
+    const auto limit = static_cast<std::size_t>(logging::kMaxMessageBytes);
+    // A three-byte character straddles the limit.
+    handler.log(0, std::string(limit - 1, 'a') + "\xE2\x82\xAC" + std::string(20 * 1024 - limit - 2, 'z'), {{"k", "v"}});
+    handler.log(0, std::string(limit, 'b'));
+    handler.close(5s);
+    std::lock_guard<std::mutex> lock(mutex);
+    check(delivered.size() == 2, "message cut: two records");
+    if (delivered.size() != 2) return;
+    const auto& cut = delivered[0];
+    check(cut.msg == std::string(limit - 1, 'a') && cut.attrs.count("logging.truncated") && cut.attrs.at("logging.truncated") == "true" &&
+              cut.attrs.at("k") == "v",
+          "message cut: cut on the character boundary and marked, " + std::to_string(cut.msg.size()) + " bytes");
+    check(delivered[1].msg.size() == limit && !delivered[1].attrs.count("logging.truncated"), "message cut: exactly the limit stays whole");
+}
+
 void nonpositive_options() {
     const logging::AsyncOptions defaults;
     for (const auto invalid : {0ms, -1ms}) {
@@ -534,8 +703,8 @@ void nonpositive_options() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "usage: sink_outage <conformance/faults/sink-outage/sink-outage.json>\n";
+    if (argc != 2 && argc != 3) {
+        std::cerr << "usage: sink_outage <conformance/faults/sink-outage/sink-outage.json> [oversized-record.json]\n";
         return 2;
     }
     std::ifstream in(argv[1], std::ios::binary);
@@ -550,6 +719,19 @@ int main(int argc, char** argv) {
     close_at_the_deadline_during_an_outage();
     hung_writer();
     nonpositive_options();
+    codec_refusal();
+    other_invalid_argument_is_retried();
+    message_cut();
+    if (argc == 3) {
+        std::ifstream oversized(argv[2], std::ios::binary);
+        if (!oversized) {
+            std::cerr << "cannot open " << argv[2] << "\n";
+            return 2;
+        }
+        const Json refused = JsonReader(std::string(std::istreambuf_iterator<char>(oversized), {})).read();
+        run_oversized(refused, false);
+        run_oversized(refused, true);
+    }
     if (failures) {
         std::cerr << failures << " failures\n";
         return 1;

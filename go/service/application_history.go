@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/rand"
 	cursorcodec "github.com/openabstractions/abstraction-watch/go/cursor"
+	"strconv"
 	"time"
 
 	"context"
@@ -14,8 +15,8 @@ import (
 
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
-	logging "github.com/openabstractions/abstraction-logging/go"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 )
 
 // ApplicationHistoryQuery is receiving evidence, never a serialized grant.
@@ -34,16 +35,58 @@ type ApplicationHistoryPolicy struct {
 	// Fits budgets the complete encoded shared batch/frame, including caller and
 	// selection admission. It uses the same builder as Check.
 	Fits func(*identity.Peer, ApplicationHistoryQuery) bool
+	// Person admits the person's own log viewer, which the composition names,
+	// to read every application's records in memory (LOG-P11). Nil admits no
+	// caller this way. It is rechecked after every wait and before records
+	// return.
+	Person func(context.Context, *identity.Peer) error
+	// PersonTargets lists the one-app targets the person's own log viewer
+	// also reads through Read and Observe, under Person's admission and
+	// recheck (LOG-P11). Nil admits nobody this way.
+	PersonTargets func(context.Context) []wire.ApplicationLogResource
+	// ServingProgram is the runtime's own program. Every process of its
+	// image shares that file identity.
+	ServingProgram string
+	// Serving reports whether peer is the serving runtime process. For
+	// ServingProgram, LOG-P11's own-records rule and LOG-P12's emitter match
+	// admit only a peer Serving accepts. Nil admits nobody this way.
+	Serving func(*identity.Peer) bool
 }
 type applicationHistoryProvider interface {
 	ApplicationHistoryAvailable() bool
-	ScanApplicationHistory(string) (logging.HistoryScan, error)
+	ScanApplicationHistory(string) (logstore.HistoryScan, error)
 	HistoryGate() *watch.Gate
 }
 
 // historySeeker is the owned provider's positioning by record time.
 type historySeeker interface {
 	SeekApplicationHistory(time.Time) (string, wire.PageOutcome)
+}
+
+// historySkipForward recognizes only a forward native position in the same
+// store epoch. At an empty cursor, Start identifies the physical gap itself.
+func historySkipForward(scan logstore.HistoryScan, cursor string) bool {
+	codec := cursorcodec.Codec{Separator: ":"}
+	before, ok := codec.Parse(scan.Start)
+	after, found := codec.Parse(scan.SkipTo)
+	if !ok || !found || before.Epoch == "" || !after.Bound(before.Epoch, before.Scope) {
+		return false
+	}
+	from, errFrom := strconv.ParseInt(before.Payload, 10, 64)
+	to, errTo := strconv.ParseInt(after.Payload, 10, 64)
+	if errFrom != nil || errTo != nil || from < 0 || to <= from ||
+		before.Payload != strconv.FormatInt(from, 10) || after.Payload != strconv.FormatInt(to, 10) {
+		return false
+	}
+	if cursor == "" || cursor == scan.Start {
+		return true
+	}
+	requested, ok := codec.Parse(cursor)
+	if !ok || !requested.Bound(before.Epoch, before.Scope) {
+		return false
+	}
+	offset, err := strconv.ParseInt(requested.Payload, 10, 64)
+	return err == nil && offset >= 0 && offset <= from && requested.Payload == strconv.FormatInt(offset, 10)
 }
 
 type applicationCursor struct {
@@ -53,6 +96,7 @@ type applicationCursor struct {
 	Target                                  wire.ApplicationLogResource
 	AboutCaller                             bool   `json:",omitempty"`
 	Since                                   string `json:",omitempty"`
+	Complete                                bool   `json:",omitempty"`
 }
 
 const maxApplicationCursor = 128 << 10
@@ -135,7 +179,7 @@ func (r *receiver) openApplicationCursor(value string) (applicationCursor, error
 	if value == "" || len(value) > maxApplicationCursor || r.applicationSeal == nil {
 		return c, errors.New("logging: invalid cursor")
 	}
-	plain, err := cursorcodec.Unseal(r.applicationSeal, value, []byte(logging.ApplicationLogResourceProfile))
+	plain, err := cursorcodec.Unseal(r.applicationSeal, value, []byte(logstore.ApplicationLogResourceProfile))
 	if err != nil {
 		return c, err
 	}
@@ -150,7 +194,7 @@ func (r *receiver) sealApplicationCursor(c applicationCursor) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	result, err := cursorcodec.Seal(r.applicationSeal, plain, []byte(logging.ApplicationLogResourceProfile))
+	result, err := cursorcodec.Seal(r.applicationSeal, plain, []byte(logstore.ApplicationLogResourceProfile))
 	if err != nil {
 		return "", err
 	}
@@ -161,6 +205,16 @@ func (r *receiver) sealApplicationCursor(c applicationCursor) (string, error) {
 }
 
 type applicationReceiver struct{ *receiver }
+
+type applicationReadMode int
+
+const (
+	readApplication applicationReadMode = iota
+	observeApplication
+	readCompleteApplication
+)
+
+var errIncompleteApplicationHistory = errors.New("logging: application history has withheld records")
 
 func (a *applicationReceiver) Ready() (bool, string) {
 	provider, ok := a.out.(applicationHistoryProvider)
@@ -174,25 +228,40 @@ func (a *applicationReceiver) Ready() (bool, string) {
 }
 
 func (a *applicationReceiver) Read(target wire.ApplicationLogTarget, cursor string, maxRecords, maxBytes int64) (wire.ApplicationLogPage, error) {
-	return a.applicationRead(target, cursor, maxRecords, maxBytes, 0, false)
+	return a.applicationRead(nil, target, cursor, maxRecords, maxBytes, 0, readApplication)
+}
+
+func (a *applicationReceiver) ReadComplete(target wire.ApplicationLogTarget, cursor string, maxRecords, maxBytes int64) (wire.CompleteLogPage, error) {
+	page, err := a.applicationRead(nil, target, cursor, maxRecords, maxBytes, 0, readCompleteApplication)
+	if errors.Is(err, errIncompleteApplicationHistory) {
+		return wire.CompleteLogPage{Outcome: wire.CompleteLogOutcomeIncomplete, Records: []wire.Record{}, Next: cursor}, nil
+	}
+	if err != nil {
+		return wire.CompleteLogPage{}, err
+	}
+	return wire.CompleteLogPage{Outcome: wire.CompleteLogOutcome(page.Outcome), Records: page.Records, Next: page.Next, AtEnd: page.AtEnd}, nil
 }
 
 // ReadAboutCaller returns only rows whose private subject stamp names the proven
 // caller (LOG-P9). The bound caller is the subject; no argument names one.
 func (a *applicationReceiver) ReadAboutCaller(since, cursor string, maxRecords, maxBytes int64) (wire.ApplicationLogPage, error) {
-	return a.applicationReadAbout(&since, wire.ApplicationLogTarget{}, cursor, maxRecords, maxBytes, 0, false)
+	return a.applicationRead(&since, wire.ApplicationLogTarget{}, cursor, maxRecords, maxBytes, 0, readApplication)
+}
+
+// ObserveAboutCaller returns what ReadAboutCaller returns after cursor,
+// waiting up to waitMS for a record when the cursor is at the end. The bounds,
+// caller binding and policy are ReadAboutCaller's (rulings 2026-11-24
+// generated-only-2, 5).
+func (a *applicationReceiver) ObserveAboutCaller(since, cursor string, maxRecords, maxBytes, waitMS int64) (wire.ApplicationLogPage, error) {
+	return a.applicationRead(&since, wire.ApplicationLogTarget{}, cursor, maxRecords, maxBytes, waitMS, observeApplication)
 }
 func (a *applicationReceiver) Observe(target wire.ApplicationLogTarget, cursor string, maxRecords, maxBytes, waitMS int64) (wire.ApplicationLogPage, error) {
-	return a.applicationRead(target, cursor, maxRecords, maxBytes, waitMS, true)
+	return a.applicationRead(nil, target, cursor, maxRecords, maxBytes, waitMS, observeApplication)
 }
 
-func (r *receiver) applicationRead(target wire.ApplicationLogTarget, cursor string, maxRecords, maxBytes, waitMS int64, observe bool) (wire.ApplicationLogPage, error) {
-	return r.applicationReadAbout(nil, target, cursor, maxRecords, maxBytes, waitMS, observe)
-}
-
-// applicationReadAbout serves Read and Observe with since nil, and
-// ReadAboutCaller with since set; both share bounds, sealing and checks.
-func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLogTarget, cursor string, maxRecords, maxBytes, waitMS int64, observe bool) (wire.ApplicationLogPage, error) {
+// applicationRead shares bounds, sealing and checks across persisted reads.
+// A non-nil since selects the caller-log path.
+func (r *receiver) applicationRead(since *string, target wire.ApplicationLogTarget, cursor string, maxRecords, maxBytes, waitMS int64, mode applicationReadMode) (wire.ApplicationLogPage, error) {
 	refuse := func(out wire.HistoryPageOutcome) (wire.ApplicationLogPage, error) {
 		return wire.ApplicationLogPage{Outcome: out, Records: []wire.Record{}, Next: cursor}, nil
 	}
@@ -204,6 +273,7 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	if policyContext == nil {
 		policyContext = context.Background()
 	}
+	observe, complete := mode == observeApplication, mode == readCompleteApplication
 	if observe && waitMS > 0 {
 		policyContext = r.call.WaitContext()
 	}
@@ -211,14 +281,20 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	var from time.Time
 	if about {
 		from, err = time.Parse(time.RFC3339Nano, *since)
-		if err != nil || maxRecords < 1 || maxRecords > 256 || maxBytes < 1 || maxBytes > 65536 {
+		if err != nil || maxRecords < 1 || maxRecords > 256 || maxBytes < 1 || maxBytes > 65536 || waitMS < 0 || waitMS > 30000 {
 			return refuse(wire.HistoryPageOutcomeInvalid)
 		}
 	} else if maxRecords < 1 || maxRecords > 256 || maxBytes < 1 || maxBytes > 65536 || waitMS < 0 || waitMS > 30000 ||
+		complete && target.Selection != wire.ApplicationLogSelectionOneApp ||
 		target.Selection != wire.ApplicationLogSelectionOneApp && target.Selection != wire.ApplicationLogSelectionAllApps ||
-		target.Selection == wire.ApplicationLogSelectionOneApp && !identity.ValidSubjectProgram(target.Program) ||
+		target.Selection == wire.ApplicationLogSelectionOneApp && !identity.ValidCallerProgram(target.Program) ||
 		target.Selection == wire.ApplicationLogSelectionAllApps && target.Program != "" {
 		return refuse(wire.HistoryPageOutcomeInvalid)
+	}
+	// A box names only a box as a target: preparing a target reads the file
+	// a path names, which the box may not reach (box admission ruling §3).
+	if boxNamesAPath(caller, target) {
+		return refuse(wire.HistoryPageOutcomeForbidden)
 	}
 	provider, ok := r.out.(applicationHistoryProvider)
 	if !ok || !provider.ApplicationHistoryAvailable() {
@@ -233,20 +309,24 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	if about {
 		selection = wire.ApplicationLogSelectionAllApps
 	}
-	state := applicationCursor{Version: 1, Account: account, Caller: caller, Selection: selection, InputProgram: target.Program, Physical: cursor}
+	state := applicationCursor{Version: 1, Account: account, Caller: caller, Selection: selection, InputProgram: target.Program, Physical: cursor, Complete: complete}
 	if about {
 		state.AboutCaller, state.Since = true, *since
 	}
-	if cursor != "" && cursor != logging.EndCursor {
+	if cursor != "" && cursor != logstore.EndCursor {
 		state, err = r.openApplicationCursor(cursor)
 		if err != nil || state.Account != account || state.Caller != caller || state.Selection != selection || state.InputProgram != target.Program ||
-			state.AboutCaller != about || about && state.Since != *since {
+			state.AboutCaller != about || about && state.Since != *since || state.Complete != complete {
+			return refuse(wire.HistoryPageOutcomeGap)
+		}
+		// A ReadMemory cursor addresses the memory rings, never the disk.
+		if _, _, memory := memoryPosition(state.Physical); memory {
 			return refuse(wire.HistoryPageOutcomeGap)
 		}
 		// Resumption uses sealed captured evidence. It never asks today's filesystem
 		// to reinterpret the stream's old selector or any persisted emitter.
 	} else if !about && target.Selection == wire.ApplicationLogSelectionOneApp {
-		state.Target, err = logging.PrepareApplicationResource(target.Program)
+		state.Target, err = logstore.PrepareApplicationResource(target.Program)
 		if err != nil {
 			return refuse(wire.HistoryPageOutcomeInvalid)
 		}
@@ -255,11 +335,34 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	if about {
 		query = ApplicationHistoryQuery{AboutCaller: true}
 	}
+	// A program reads its own records with no rule (LOG-P11, ruling O3).
+	self := !about && state.Selection == wire.ApplicationLogSelectionOneApp && r.ownRecords(peer, state.Target.Program, caller)
+	// person is set when the person's own log viewer reads a target the
+	// composition lists (LOG-P11); it is decided again at every check.
+	person := false
+	check := func() ([]bool, error) {
+		if person {
+			if err := r.personTargetAdmits(policyContext, peer, state); err != nil {
+				return nil, err
+			}
+		}
+		if self || person {
+			allowed := make([]bool, len(query.Emitters))
+			for i := range allowed {
+				allowed[i] = true
+			}
+			return allowed, nil
+		}
+		return r.applicationPolicy.Check(policyContext, peer, query)
+	}
 	if !r.applicationPolicy.Fits(peer, query) {
 		return refuse(wire.HistoryPageOutcomeInvalid)
 	}
-	if _, err = r.applicationPolicy.Check(policyContext, peer, query); err != nil {
-		return refuse(appPolicyOutcome(err))
+	if _, err = check(); err != nil {
+		if r.personTargetAdmits(policyContext, peer, state) != nil {
+			return refuse(appPolicyOutcome(err))
+		}
+		person = true
 	}
 	// A fresh caller-log read seeks to since instead of walking from the
 	// earliest retained row (LOG-P9); the sealed cursor keeps the position.
@@ -274,7 +377,7 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	}
 	// The provider's history gate bounds waiters (WATCH-W2); the host keeps
 	// no second bound here.
-	var scan logging.HistoryScan
+	var scan logstore.HistoryScan
 	position := state.Physical
 	wait := time.Duration(0)
 	if observe {
@@ -296,7 +399,7 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 		// The caller's selection is decided again after every read; the rows
 		// themselves are decided once more below before any is returned.
 		Recheck: func() error {
-			if _, err := r.applicationPolicy.Check(policyContext, peer, query); err != nil {
+			if _, err := check(); err != nil {
 				return policyRefusal{err}
 			}
 			return nil
@@ -314,6 +417,9 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	}
 	if outcome == watch.Busy || outcome == watch.Failed {
 		return refuse(wire.HistoryPageOutcomeUnavailable)
+	}
+	if complete && scan.KnownGap {
+		return refuse(wire.HistoryPageOutcomeGap)
 	}
 	if scan.Outcome != wire.PageOutcomePage {
 		return refuse(historyOutcome(scan.Outcome))
@@ -335,16 +441,16 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 		if about {
 			// Only the runtime's owned writers set a subject stamp; the caller
 			// sees the rows written about itself, never another program's.
-			if logging.SameCaller(row.Emitter.Subject, caller) && !recordBefore(row.Record.Time, from) {
+			if logstore.SameCaller(row.Emitter.Subject, caller) && !recordBefore(row.Record.Time, from) {
 				candidateIndex[i] = aboutCallerRow
 			}
 			continue
 		}
 		resource := row.Emitter.Resource()
-		if state.Selection == wire.ApplicationLogSelectionOneApp && !logging.SameApplicationResource(state.Target, resource) {
+		if state.Selection == wire.ApplicationLogSelectionOneApp && !logstore.SameApplicationResource(state.Target, resource) {
 			continue
 		}
-		key := string(logging.EncodeApplicationResource(resource))
+		key := string(logstore.EncodeApplicationResource(resource))
 		index, exists := indices[key]
 		if !exists {
 			proposed := query
@@ -370,7 +476,7 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	if finalAccount != account || finalCaller != caller {
 		return wire.ApplicationLogPage{}, &wire.ServiceError{Code: wire.ServiceErrorCodeCallerUnavailable, Message: "caller changed"}
 	}
-	allowed, err := r.applicationPolicy.Check(policyContext, peer, query)
+	allowed, err := check()
 	if err != nil {
 		return refuse(appPolicyOutcome(err))
 	}
@@ -387,8 +493,18 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	if finalAccount != account || finalCaller != caller {
 		return wire.ApplicationLogPage{}, &wire.ServiceError{Code: wire.ServiceErrorCodeCallerUnavailable, Message: "caller changed"}
 	}
+	// Emitters lists only matching identities from this scanned range. Refuse
+	// before projecting or returning any records if a fresh verdict withholds one.
+	if complete {
+		for _, permit := range allowed {
+			if !permit {
+				return wire.ApplicationLogPage{}, errIncompleteApplicationHistory
+			}
+		}
+	}
 	page := wire.ApplicationLogPage{Outcome: wire.HistoryPageOutcomePage, Records: []wire.Record{}, AtEnd: effectiveEnd}
 	used := int64(0)
+	private := r.privateReader(policyContext, peer, caller)
 	for i, row := range scan.Rows {
 		if row.Before == effectiveNext {
 			break
@@ -397,6 +513,7 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 		if index != aboutCallerRow && (index < 0 || !allowed[index]) {
 			continue
 		}
+		row.Record = private.record(row.Record, row.Emitter.Program)
 		size := int64(len(wire.Encode(&row.Record)))
 		if int64(len(page.Records)) >= maxRecords || used+size > maxBytes {
 			if len(page.Records) == 0 {
@@ -417,6 +534,66 @@ func (r *receiver) applicationReadAbout(since *string, target wire.ApplicationLo
 	return page, nil
 }
 
+// ownRecords reports whether a one-app target names the proven caller's own
+// program. A shared interpreter runs many scripts under one program, so none
+// of them reads the others' records this way (rights RIGHTS-R22's exclusion).
+//
+// For the runtime's own program (ServingProgram) the file identity is shared
+// by every process of its image, so only the serving runtime process, which
+// Serving recognizes, reads its records as its own. A nil Serving admits
+// nobody this way (LOG-P11; ruling 2026-11-27).
+func (r *receiver) ownRecords(peer *identity.Peer, target, caller string) bool {
+	if !ownProgram(target, caller) {
+		return false
+	}
+	serving := r.applicationPolicy.ServingProgram
+	if serving == "" || !identity.SameSubjectProgram(target, serving) {
+		return true
+	}
+	return peer != nil && r.applicationPolicy.Serving != nil && r.applicationPolicy.Serving(peer)
+}
+
+// ServingProcess returns a Serving that accepts only the process instance
+// self names, compared by identity.SameProcessInstance: pid and pidversion on
+// macOS, pid and creation time elsewhere (identity ID-M8). A reused process
+// id carries another instance and fails.
+func ServingProcess(self identity.Process) func(*identity.Peer) bool {
+	if self.PID <= 0 || self.StartTime.IsZero() && self.Generation == 0 {
+		return nil
+	}
+	return func(peer *identity.Peer) bool {
+		if peer == nil {
+			return false
+		}
+		// A kernel-proven process names the peer that connected or sent the
+		// message. A macOS socket names only its most recent writer (ID-M1).
+		proc, err := peer.Process.AtLeast(identity.ProofKernel)
+		return err == nil && identity.SameProcessInstance(proc, self) == nil
+	}
+}
+
+// ownProgram is LOG-P11's file-identity comparison.
+func ownProgram(target, caller string) bool {
+	return identity.SameSubjectProgram(target, caller) && !identity.ScriptHostProgram(caller, identity.Code{})
+}
+
+// personTargetAdmits admits the person's own log viewer to a one-app target
+// the composition lists, compared as LOG-P11's own-records rule compares. Every other
+// target, and a composition that lists none, admits nobody this way.
+func (r *receiver) personTargetAdmits(ctx context.Context, peer *identity.Peer, state applicationCursor) error {
+	if state.AboutCaller || state.Selection != wire.ApplicationLogSelectionOneApp || r.applicationPolicy.PersonTargets == nil {
+		return errNotPerson
+	}
+	listed := false
+	for _, target := range r.applicationPolicy.PersonTargets(ctx) {
+		listed = listed || logstore.SameApplicationResource(target, state.Target)
+	}
+	if !listed {
+		return errNotPerson
+	}
+	return r.memoryPersonAdmits(ctx, peer)
+}
+
 // aboutCallerRow marks a ReadAboutCaller row admitted by the caller-log check.
 const aboutCallerRow = -2
 
@@ -425,4 +602,11 @@ const aboutCallerRow = -2
 func recordBefore(value string, from time.Time) bool {
 	at, err := time.Parse(time.RFC3339Nano, value)
 	return err != nil || at.Before(from)
+}
+
+// boxNamesAPath reports a caller inside an OA box that names one application
+// by its image path: the box reads its own records and other boxes' under
+// rights, and never makes the service open a file it names (LOG-B1).
+func boxNamesAPath(caller string, target wire.ApplicationLogTarget) bool {
+	return identity.ValidOneBoxSubject(caller) && target.Selection == wire.ApplicationLogSelectionOneApp && !identity.ValidOneBoxSubject(target.Program)
 }

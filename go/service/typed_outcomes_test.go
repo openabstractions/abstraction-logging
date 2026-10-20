@@ -13,7 +13,6 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
-	client "github.com/openabstractions/abstraction-logging/go/client"
 )
 
 func TestRecoveryApplicationRefusalsAreTyped(t *testing.T) {
@@ -31,24 +30,24 @@ func TestRecoveryApplicationRefusalsAreTyped(t *testing.T) {
 			}
 			_, reader, observer, _ := applicationTestHost(t, policy)
 			target := wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}
-			page, err := reader.ReadContext(context.Background(), target, "", 1, 65536)
+			page, err := reader.Read(target, "", 1, 65536)
 			if err != nil || page.Outcome.String() != test.outcome || len(page.Records) != 0 || page.Next != "" || page.AtEnd {
 				t.Fatalf("read refusal: %+v, %v", page, err)
 			}
-			page, err = observer.ObserveContext(context.Background(), target, "", 1, 65536, 0)
+			page, err = observer.Observe(target, "", 1, 65536, 0)
 			if err != nil || page.Outcome.String() != test.outcome || len(page.Records) != 0 || page.Next != "" || page.AtEnd {
 				t.Fatalf("observe refusal: %+v, %v", page, err)
 			}
 		})
 	}
 	_, reader, _, _ := applicationTestHost(t, appPermit())
-	page, err := reader.ReadContext(context.Background(), wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "unchanged", 0, 65536)
+	page, err := reader.Read(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "unchanged", 0, 65536)
 	if err != nil || page.Outcome.String() != "invalid" || len(page.Records) != 0 || page.Next != "unchanged" || page.AtEnd {
 		t.Fatalf("invalid bounds: %+v, %v", page, err)
 	}
 }
 
-func recoverySourceHost(t *testing.T, adapter SourceAdapter, policy SourcePolicy) *client.SourceReader {
+func recoverySourceHost(t *testing.T, adapter SourceAdapter, policy SourcePolicy) *wire.SourceReaderClient {
 	t.Helper()
 	if runtime.GOOS == "darwin" {
 		t.Skip("socket lacks Program proof")
@@ -75,7 +74,7 @@ func recoverySourceHost(t *testing.T, adapter SourceAdapter, policy SourcePolicy
 			t.Error("source host did not stop")
 		}
 	})
-	return client.NewSourceReaderWithTransport(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
+	return wire.NewSourceReaderClient(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
 }
 
 func TestRecoverySourcePolicyAndBoundsRefusalsAreTyped(t *testing.T) {
@@ -89,11 +88,11 @@ func TestRecoverySourcePolicyAndBoundsRefusalsAreTyped(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := &sourceFixture{id: "windows/application"}
 			reader := recoverySourceHost(t, fixture, func(context.Context, *identity.Peer, string, string) error { return test.policy })
-			page, err := reader.ReadContext(context.Background(), fixture.id, "unchanged", 1, 65536)
+			page, err := reader.Read(fixture.id, "unchanged", 1, 65536)
 			if err != nil || page.Outcome.String() != test.outcome || len(page.Records) != 0 || page.Next != "unchanged" || page.AtEnd {
 				t.Fatalf("read refusal: %+v, %v", page, err)
 			}
-			page, err = reader.StartAtEndContext(context.Background(), fixture.id)
+			page, err = reader.StartAtEnd(fixture.id)
 			if err != nil || page.Outcome.String() != test.outcome || len(page.Records) != 0 || page.Next != "" || page.AtEnd {
 				t.Fatalf("end refusal: %+v, %v", page, err)
 			}
@@ -104,7 +103,7 @@ func TestRecoverySourcePolicyAndBoundsRefusalsAreTyped(t *testing.T) {
 	}
 	fixture := &sourceFixture{id: "windows/application"}
 	reader := recoverySourceHost(t, fixture, func(context.Context, *identity.Peer, string, string) error { return nil })
-	page, err := reader.ReadContext(context.Background(), fixture.id, "unchanged", 0, 65536)
+	page, err := reader.Read(fixture.id, "unchanged", 0, 65536)
 	if err != nil || page.Outcome.String() != "invalid" || page.Next != "unchanged" || len(page.Records) != 0 || page.AtEnd || fixture.read.Load() != 0 {
 		t.Fatalf("invalid bounds: %+v, %v", page, err)
 	}
@@ -134,7 +133,7 @@ func TestRecoveryFutureSourceConstraintSurvivesCatalog(t *testing.T) {
 		t.Fatalf("service replaced future constraint: %+v", current)
 	}
 	reader := recoverySourceHost(t, fixture, func(context.Context, *identity.Peer, string, string) error { return nil })
-	catalog, err := reader.SourcesContext(context.Background())
+	catalog, err := reader.Sources()
 	if err != nil || len(catalog.Sources) != 1 || !bytes.Contains(wire.EncodeSourceCatalog(&catalog), []byte(`"future_constraint"`)) {
 		t.Fatalf("client lost future constraint: %+v, %v", catalog, err)
 	}

@@ -6,19 +6,20 @@ import (
 	"errors"
 	"fmt"
 	identity "github.com/openabstractions/abstraction-identity"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"os"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/openabstractions/abstraction-identity/listen"
-	logging "github.com/openabstractions/abstraction-logging/go"
+
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
 
-type observedSink chan logging.Record
+type observedSink chan logstore.Record
 
-func (s observedSink) Write(r logging.Record) error { s <- r; return nil }
+func (s observedSink) Write(r logstore.Record) error { s <- r; return nil }
 
 type capture struct{ frame []byte }
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openabstractions/abstraction-logging/go/client"
+	"github.com/openabstractions/abstraction-facade/go-core/bootstrap"
 )
 
 // stdoutOf runs f with os.Stdout redirected and returns what f wrote there.
@@ -30,7 +30,6 @@ func stdoutOf(t *testing.T, f func()) string {
 }
 
 func TestServeHelp(t *testing.T) {
-	t.Setenv(client.EnvEndpoint, "fixture-help-endpoint")
 	out := stdoutOf(t, func() {
 		if err := Serve([]string{"--help"}); err != nil {
 			t.Fatal(err)
@@ -40,7 +39,7 @@ func TestServeHelp(t *testing.T) {
 	if first != "Usage: openabstractions serve logging [options]" {
 		t.Fatalf("first line = %q", first)
 	}
-	if endpoint := client.DefaultEndpoint(); endpoint != "" && strings.Contains(out, endpoint) {
+	if endpoint, _ := bootstrap.InstalledEndpoint("logging-v1"); endpoint != "" && strings.Contains(out, endpoint) {
 		t.Fatalf("usage names this machine's resolved endpoint: %s", out)
 	}
 }

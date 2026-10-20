@@ -52,7 +52,7 @@ auto machine = abstraction::facade::discover();
 abstraction::logging::AsyncOptions options;
 options.program = "worker";
 auto events = abstraction::logging::make_async_handler(
-    machine.resolve_log({}, abstraction::facade::Scope::Local), [machine] { return machine.resolve_log({}, abstraction::facade::Scope::Local); }, options);
+    machine.resolve_logging_sink({}, abstraction::facade::Scope::Local), [machine] { return machine.resolve_logging_sink({}, abstraction::facade::Scope::Local); }, options);
 events->log(0, "worker started", {{"component", "worker"}});
 ```
 

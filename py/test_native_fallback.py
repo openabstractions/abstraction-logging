@@ -114,7 +114,7 @@ class NativeFallbackTests(unittest.TestCase):
         sink, offered = Sink(), threading.Event()
 
         class Machine:
-            def resolve_log(self, *, scope):
+            def resolve_logging_sink(self, *, scope):
                 if not offered.is_set():
                     raise ResolutionError("unavailable")
                 return sink
@@ -139,7 +139,7 @@ class NativeFallbackTests(unittest.TestCase):
 
     def test_other_resolution_errors_are_still_raised(self):
         class Stopped:
-            def resolve_log(self, *, scope):
+            def resolve_logging_sink(self, *, scope):
                 raise ResolutionError("runtime_unavailable", "the installed runtime at fixture")
 
         before = threading.active_count()
@@ -152,7 +152,7 @@ class NativeFallbackTests(unittest.TestCase):
 
     def test_without_native_the_resolution_error_is_raised(self):
         class Unavailable:
-            def resolve_log(self, *, scope):
+            def resolve_logging_sink(self, *, scope):
                 raise ResolutionError("unavailable")
 
         with self.assertRaises(ResolutionError):

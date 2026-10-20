@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -11,10 +12,10 @@ import (
 	"time"
 
 	identity "github.com/openabstractions/abstraction-identity"
-	logging "github.com/openabstractions/abstraction-logging/go"
+
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
-	client "github.com/openabstractions/abstraction-logging/go/client"
 	"github.com/openabstractions/abstraction-logging/go/internal/sinkclock"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 )
 
 // ReadAboutCaller (LOG-P9) returns only rows the runtime's owned writer stamped
@@ -50,31 +51,31 @@ func TestReadAboutCallerReturnsOnlyStampedRowsForTheCaller(t *testing.T) {
 	if err := os.WriteFile(runtimeProgram, []byte("runtime"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resource, err := logging.PrepareApplicationResource(runtimeProgram)
+	resource, err := logstore.PrepareApplicationResource(runtimeProgram)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtimeWriter, err := logging.WithEmitter(sink, logging.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
+	runtimeWriter, err := logstore.WithEmitter(sink, logstore.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
 	if err != nil {
 		t.Fatal(err)
 	}
-	aboutSelf, err := logging.AboutCaller(runtimeWriter, self)
+	aboutSelf, err := logstore.AboutCaller(runtimeWriter, self)
 	if err != nil {
 		t.Fatal(err)
 	}
-	aboutOther, err := logging.AboutCaller(runtimeWriter, filepath.Join(t.TempDir(), "other"))
+	aboutOther, err := logstore.AboutCaller(runtimeWriter, filepath.Join(t.TempDir(), "other"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := logging.AboutCaller(runtimeWriter, "relative"); err == nil {
+	if _, err := logstore.AboutCaller(runtimeWriter, "relative"); err == nil {
 		t.Fatal("an unproven relative program was accepted as a caller")
 	}
 	since := time.Now().UTC().Add(-time.Minute)
 	old := appRecord("about me, before the window")
-	old.Time = logging.Timestamp{Time: since.Add(-time.Hour)}
+	old.Time = logstore.Timestamp{Time: since.Add(-time.Hour)}
 	for _, w := range []struct {
-		out logging.Sink
-		r   logging.Record
+		out logstore.Sink
+		r   logstore.Record
 	}{{aboutSelf, old}, {aboutSelf, appRecord("about me")}, {aboutOther, appRecord("about another caller")}, {runtimeWriter, appRecord("runtime record about nobody")}} {
 		if err := w.out.Write(w.r); err != nil {
 			t.Fatal(err)
@@ -84,7 +85,7 @@ func TestReadAboutCallerReturnsOnlyStampedRowsForTheCaller(t *testing.T) {
 	appWrite(t, sink, account, self, "written by the caller itself")
 
 	ctx := context.Background()
-	page, err := reader.ReadAboutCallerContext(ctx, since, "", 16, 65536)
+	page, err := reader.WithContext(ctx).ReadAboutCaller(wire.FormatTimestamp(since), "", 16, 65536)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "about me" || !page.AtEnd {
 		t.Fatalf("about caller: %+v %v", page, err)
 	}
@@ -97,16 +98,16 @@ func TestReadAboutCallerReturnsOnlyStampedRowsForTheCaller(t *testing.T) {
 		}
 	}
 	// The cursor binds since; another window is a gap with the cursor kept.
-	changed, err := reader.ReadAboutCallerContext(ctx, since.Add(time.Second), page.Next, 16, 65536)
+	changed, err := reader.WithContext(ctx).ReadAboutCaller(wire.FormatTimestamp(since.Add(time.Second)), page.Next, 16, 65536)
 	if err != nil || changed.Outcome != wire.HistoryPageOutcomeGap || changed.Next != page.Next || len(changed.Records) != 0 {
 		t.Fatalf("changed since: %+v %v", changed, err)
 	}
 	// An application-log cursor cannot resume a caller-log read.
-	all, err := reader.ReadContext(ctx, wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 16, 65536)
+	all, err := reader.WithContext(ctx).Read(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 16, 65536)
 	if err != nil || all.Outcome != wire.HistoryPageOutcomePage || len(all.Records) != 5 {
 		t.Fatalf("all apps still sees every attributed row: %+v %v", all, err)
 	}
-	crossed, err := reader.ReadAboutCallerContext(ctx, since, all.Next, 16, 65536)
+	crossed, err := reader.WithContext(ctx).ReadAboutCaller(wire.FormatTimestamp(since), all.Next, 16, 65536)
 	if err != nil || crossed.Outcome != wire.HistoryPageOutcomeGap {
 		t.Fatalf("crossed cursor: %+v %v", crossed, err)
 	}
@@ -118,12 +119,12 @@ func TestReadAboutCallerReturnsOnlyStampedRowsForTheCaller(t *testing.T) {
 	if err := aboutOther.Write(timing); err != nil {
 		t.Fatal(err)
 	}
-	followed, err := reader.ObserveAboutCallerContext(ctx, since, page.Next, 16, 65536, 0)
+	followed, err := reader.WithContext(ctx).ObserveAboutCaller(wire.FormatTimestamp(since), page.Next, 16, 65536, 0)
 	if err != nil || followed.Outcome != wire.HistoryPageOutcomePage || len(followed.Records) != 1 || followed.Records[0].Attrs["oa.load_ms"] != "12" {
 		t.Fatalf("follow own timing: %+v %v", followed, err)
 	}
 	refuse.Store(true)
-	denied, err := reader.ObserveAboutCallerContext(ctx, since, "", 16, 65536, 500)
+	denied, err := reader.WithContext(ctx).ObserveAboutCaller(wire.FormatTimestamp(since), "", 16, 65536, 500)
 	if err != nil || denied.Outcome != wire.HistoryPageOutcomeNotPermitted || len(denied.Records) != 0 {
 		t.Fatalf("refused: %+v %v", denied, err)
 	}
@@ -143,22 +144,22 @@ func TestReadAboutCallerFiltersEarlierRowsAndSealsItsMode(t *testing.T) {
 	if err := os.WriteFile(runtimeProgram, []byte("runtime"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resource, err := logging.PrepareApplicationResource(runtimeProgram)
+	resource, err := logstore.PrepareApplicationResource(runtimeProgram)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtimeWriter, err := logging.WithEmitter(sink, logging.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
+	runtimeWriter, err := logstore.WithEmitter(sink, logstore.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
 	if err != nil {
 		t.Fatal(err)
 	}
-	about, err := logging.AboutCaller(runtimeWriter, self)
+	about, err := logstore.AboutCaller(runtimeWriter, self)
 	if err != nil {
 		t.Fatal(err)
 	}
 	since := time.Now().UTC().Add(-time.Minute)
 	for i := 0; i < 20; i++ {
 		old := appRecord(fmt.Sprintf("earlier request %d", i))
-		old.Time = logging.Timestamp{Time: since.Add(-2*time.Hour + time.Duration(i)*time.Second)}
+		old.Time = logstore.Timestamp{Time: since.Add(-2*time.Hour + time.Duration(i)*time.Second)}
 		if err := about.Write(old); err != nil {
 			t.Fatal(err)
 		}
@@ -166,12 +167,12 @@ func TestReadAboutCallerFiltersEarlierRowsAndSealsItsMode(t *testing.T) {
 	if err := about.Write(appRecord("in the window")); err != nil {
 		t.Fatal(err)
 	}
-	page, err := reader.ReadAboutCallerContext(context.Background(), since, "", 16, 65536)
+	page, err := reader.ReadAboutCaller(wire.FormatTimestamp(since), "", 16, 65536)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "in the window" || !page.AtEnd {
 		t.Fatalf("seek: %d records, outcome %v, end %v, %v", len(page.Records), page.Outcome, page.AtEnd, err)
 	}
 	// A caller-log cursor cannot resume Read, and the reverse is a gap too.
-	crossed, err := reader.ReadContext(context.Background(), wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, page.Next, 16, 65536)
+	crossed, err := reader.Read(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, page.Next, 16, 65536)
 	if err != nil || crossed.Outcome != wire.HistoryPageOutcomeGap || crossed.Next != page.Next {
 		t.Fatalf("caller-log cursor fed to Read: %+v %v", crossed, err)
 	}
@@ -194,33 +195,33 @@ func TestReadAboutCallerSeeksPastMoreThanAPageBeforeSince(t *testing.T) {
 	if err := os.WriteFile(runtimeProgram, []byte("runtime"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resource, err := logging.PrepareApplicationResource(runtimeProgram)
+	resource, err := logstore.PrepareApplicationResource(runtimeProgram)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtimeWriter, err := logging.WithEmitter(sink, logging.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
+	runtimeWriter, err := logstore.WithEmitter(sink, logstore.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
 	if err != nil {
 		t.Fatal(err)
 	}
-	about, err := logging.AboutCaller(runtimeWriter, self)
+	about, err := logstore.AboutCaller(runtimeWriter, self)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 600; i++ {
 		clock = now.Add(-30*time.Minute + time.Duration(i)*time.Second)
 		earlier := appRecord("earlier request")
-		earlier.Time = logging.Timestamp{Time: clock}
+		earlier.Time = logstore.Timestamp{Time: clock}
 		if err := about.Write(earlier); err != nil {
 			t.Fatal(err)
 		}
 	}
 	clock = now
 	window := appRecord("in the window")
-	window.Time = logging.Timestamp{Time: now}
+	window.Time = logstore.Timestamp{Time: now}
 	if err := about.Write(window); err != nil {
 		t.Fatal(err)
 	}
-	page, err := reader.ReadAboutCallerContext(context.Background(), now.Add(-time.Minute), "", 16, 65536)
+	page, err := reader.ReadAboutCaller(wire.FormatTimestamp(now.Add(-time.Minute)), "", 16, 65536)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "in the window" {
 		t.Fatalf("seek: %d records, outcome %v, end %v, %v", len(page.Records), page.Outcome, page.AtEnd, err)
 	}
@@ -244,7 +245,7 @@ func TestReadAboutCallerUpgradeSeekAndRestartGap(t *testing.T) {
 	var legacy strings.Builder
 	for i := 0; i < 600; i++ {
 		row := appRecord("legacy runtime row")
-		row.Time = logging.Timestamp{Time: now.Add(-2*time.Hour + time.Duration(i)*time.Second)}
+		row.Time = logstore.Timestamp{Time: now.Add(-2*time.Hour + time.Duration(i)*time.Second)}
 		encoded, err := row.Encode()
 		if err != nil {
 			t.Fatal(err)
@@ -262,17 +263,17 @@ func TestReadAboutCallerUpgradeSeekAndRestartGap(t *testing.T) {
 		return []bool{}, nil
 	}
 	sink, endpoint, _, account, stop := applicationTestHostAtPath(t, policy, path)
-	writer := func(sink *logging.FileSink, subject string) logging.Sink {
+	writer := func(sink *logstore.FileSink, subject string) logstore.Sink {
 		t.Helper()
-		resource, err := logging.PrepareApplicationResource(self)
+		resource, err := logstore.PrepareApplicationResource(self)
 		if err != nil {
 			t.Fatal(err)
 		}
-		emitter, err := logging.WithEmitter(sink, logging.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
+		emitter, err := logstore.WithEmitter(sink, logstore.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey})
 		if err != nil {
 			t.Fatal(err)
 		}
-		about, err := logging.AboutCaller(emitter, subject)
+		about, err := logstore.AboutCaller(emitter, subject)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,8 +284,8 @@ func TestReadAboutCallerUpgradeSeekAndRestartGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	since := now.Add(-time.Minute)
-	reader := client.NewApplicationReader(endpoint)
-	page, err := reader.ReadAboutCallerContext(t.Context(), since, "", 16, 65536)
+	reader := wire.NewApplicationHistoryReaderClient(waitingFrameClient(endpoint))
+	page, err := reader.WithContext(t.Context()).ReadAboutCaller(wire.FormatTimestamp(since), "", 16, 65536)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "own failure after upgrade" || !page.AtEnd {
 		t.Fatalf("legacy seek did not reach own failure on first page: %+v %v", page, err)
 	}
@@ -297,12 +298,12 @@ func TestReadAboutCallerUpgradeSeekAndRestartGap(t *testing.T) {
 	if err := writer(sink, filepath.Join(t.TempDir(), "other-caller")).Write(appRecord("another caller's failure")); err != nil {
 		t.Fatal(err)
 	}
-	reader = client.NewApplicationReader(endpoint)
-	gap, err := reader.ReadAboutCallerContext(t.Context(), since, page.Next, 16, 65536)
+	reader = wire.NewApplicationHistoryReaderClient(waitingFrameClient(endpoint))
+	gap, err := reader.WithContext(t.Context()).ReadAboutCaller(wire.FormatTimestamp(since), page.Next, 16, 65536)
 	if err != nil || gap.Outcome != wire.HistoryPageOutcomeGap || gap.Next != page.Next || len(gap.Records) != 0 {
 		t.Fatalf("restart cursor silently resumed: %+v %v", gap, err)
 	}
-	fresh, err := reader.ReadAboutCallerContext(t.Context(), since, "", 16, 65536)
+	fresh, err := reader.WithContext(t.Context()).ReadAboutCaller(wire.FormatTimestamp(since), "", 16, 65536)
 	if err != nil || fresh.Outcome != wire.HistoryPageOutcomePage || len(fresh.Records) != 2 || fresh.Records[0].Msg != "own failure after upgrade" || fresh.Records[1].Msg != "own failure after restart" || !fresh.AtEnd {
 		t.Fatalf("fresh restarted caller read: %+v %v", fresh, err)
 	}
@@ -312,6 +313,105 @@ func TestReadAboutCallerUpgradeSeekAndRestartGap(t *testing.T) {
 				t.Fatalf("private stamp disclosed: %s", key)
 			}
 		}
+	}
+}
+
+func TestDamagedOldestLogPreservesPublishedCursorPaths(t *testing.T) {
+	ctx := t.Context()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource, err := logstore.PrepareApplicationResource(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitter := logstore.Emitter{Version: 1, Account: account.Uid, Program: resource.Program, Key: resource.CapturedFileKey}
+	path := filepath.Join(t.TempDir(), "rows")
+	archive := path + ".history"
+	if err := os.Mkdir(archive, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(archive, "00000000000000000000.jsonl.gz")
+	if err := os.WriteFile(bad, []byte("unreadable gzip history"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	old := now.Add(-2 * time.Hour)
+	if err := os.Chtimes(bad, old, old); err != nil {
+		t.Fatal(err)
+	}
+	var maxUse int64 = 8 << 20
+	open := func() *logstore.FileSink {
+		t.Helper()
+		s, err := logstore.OpenTieredFileSink(path, logstore.ResolvedLogsRetention{MaxUse: &maxUse}, logstore.TierPolicy{Now: func() time.Time { return now }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	writeFor := func(s *logstore.FileSink, subject, message string) {
+		t.Helper()
+		writer, err := logstore.WithEmitter(s, emitter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		about, err := logstore.AboutCaller(writer, subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := about.Write(appRecord(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed := open()
+	writeFor(seed, self, "retained about this caller")
+	writeFor(seed, filepath.Join(t.TempDir(), "different-caller"), "retained about a different caller")
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sink := open() // The two healthy rows are archived before either reader starts.
+	policy := appPermit()
+	policy.Check = func(_ context.Context, _ *identity.Peer, q ApplicationHistoryQuery) ([]bool, error) {
+		if !q.AboutCaller || q.Selection != 0 || q.Target != (wire.ApplicationLogResource{}) || len(q.Emitters) != 0 {
+			t.Errorf("unexpected caller-log policy scope: %+v", q)
+		}
+		return []bool{}, nil
+	}
+	_, endpoint, _, _, _ := applicationTestHostWithSink(t, policy, sink)
+	whole := wire.NewHistoryReaderClient(waitingFrameClient(endpoint)).WithContext(ctx)
+	caller := wire.NewApplicationHistoryReaderClient(waitingFrameClient(endpoint)).WithContext(ctx)
+	for range 2 {
+		page, err := whole.Read("", 16, 65536)
+		if err != nil || page.Outcome != wire.PageOutcomeGap || page.Next != "" || len(page.Records) != 0 || page.AtEnd {
+			t.Fatalf("whole-history empty-cursor gap: %+v, %v", page, err)
+		}
+	}
+	if seek, outcome := sink.SeekApplicationHistory(old); seek == "" || outcome != wire.PageOutcomeGap {
+		t.Fatalf("native seek into the damaged interval: %q, %v", seek, outcome)
+	}
+	since := now.Add(-time.Minute)
+	if seek, outcome := sink.SeekApplicationHistory(since); seek == "" || outcome != wire.PageOutcomePage {
+		t.Fatalf("native seek into intact history: %q, %v", seek, outcome)
+	}
+	if page, err := caller.ReadAboutCaller(wire.FormatTimestamp(old), "", 16, 65536); err != nil || page.Outcome != wire.HistoryPageOutcomeGap || page.Next != "" || len(page.Records) != 0 || page.AtEnd {
+		t.Fatalf("caller-log seek into the damaged interval: %+v, %v", page, err)
+	}
+	if page, err := caller.ReadAboutCaller(wire.FormatTimestamp(since), "", 16, 65536); err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "retained about this caller" || !page.AtEnd {
+		t.Fatalf("caller-log seek into intact history: %+v, %v", page, err)
+	}
+	end, err := whole.Read(logstore.EndCursor, 16, 65536)
+	if err != nil || end.Outcome != wire.PageOutcomePage || end.Next == "" || len(end.Records) != 0 || !end.AtEnd {
+		t.Fatalf("whole-history tail position: %+v, %v", end, err)
+	}
+	writeFor(sink, self, "appended after the tail position")
+	if page, err := whole.Read(end.Next, 16, 65536); err != nil || page.Outcome != wire.PageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "appended after the tail position" || !page.AtEnd {
+		t.Fatalf("whole-history tail continuation: %+v, %v", page, err)
 	}
 }
 

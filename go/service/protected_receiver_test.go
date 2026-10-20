@@ -15,7 +15,6 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
-	loggingclient "github.com/openabstractions/abstraction-logging/go/client"
 )
 
 type fakeProtected struct {
@@ -57,7 +56,7 @@ func (f *fakeProtected) last(t *testing.T) ProtectedSourceRequest {
 
 // protectedHost serves a denied Security fixture with p as its protected path
 // and a source policy that refuses while refuse is set.
-func protectedHost(t *testing.T, p ProtectedSourceReads, refuse *atomic.Bool) *loggingclient.SourceReader {
+func protectedHost(t *testing.T, p ProtectedSourceReads, refuse *atomic.Bool) *wire.SourceReaderClient {
 	t.Helper()
 	if runtime.GOOS == "darwin" {
 		t.Skip("current Program proof limitation prevents the native IPC test")
@@ -98,18 +97,10 @@ func protectedHost(t *testing.T, p ProtectedSourceReads, refuse *atomic.Bool) *l
 			t.Error("protected sources changed while serving")
 		}
 	}
-	return loggingclient.NewSourceReaderWithTransport(listen.FrameClient{Endpoint: endpoint, Timeout: 2 * time.Second, MaxFrame: 1 << 20})
+	return wire.NewSourceReaderClient(listen.FrameClient{Endpoint: endpoint, Timeout: 2 * time.Second, MaxFrame: 1 << 20})
 }
 
 var protectedSerial atomic.Int64
-
-func serviceCode(err error) (string, string) {
-	var refusal *wire.ServiceError
-	if errors.As(err, &refusal) {
-		return string(refusal.Code), refusal.Message
-	}
-	return "", ""
-}
 
 // TestProtectedSourceRead is LOG-N1's runtime half: a denied permitted read
 // asks the protected path for the exact request, reports its waiting states,
@@ -119,7 +110,7 @@ func TestProtectedSourceRead(t *testing.T) {
 	p := &fakeProtected{covers: true, err: ErrOSAuthorizationRequired}
 	client := protectedHost(t, p, &refuse)
 	ctx := context.Background()
-	page, err := client.ReadContext(ctx, ProtectedSourceID, "", 4, 4096)
+	page, err := client.WithContext(ctx).Read(ProtectedSourceID, "", 4, 4096)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomeOSAuthorizationRequired || page.Next != "" || len(page.Records) != 0 {
 		t.Fatalf("first read: %+v, %v", page, err)
 	}
@@ -127,7 +118,7 @@ func TestProtectedSourceRead(t *testing.T) {
 		t.Fatalf("request %+v", got)
 	}
 	p.err = ErrOSAuthorizationPending
-	if page, err := client.ReadContext(ctx, ProtectedSourceID, "", 4, 4096); err != nil || page.Outcome != wire.HistoryPageOutcomeOSAuthorizationPending || page.Next != "" || len(page.Records) != 0 {
+	if page, err := client.WithContext(ctx).Read(ProtectedSourceID, "", 4, 4096); err != nil || page.Outcome != wire.HistoryPageOutcomeOSAuthorizationPending || page.Next != "" || len(page.Records) != 0 {
 		t.Fatalf("pending read: %+v, %v", page, err)
 	}
 	native := securityPage()
@@ -136,7 +127,7 @@ func TestProtectedSourceRead(t *testing.T) {
 	if p.result, err = encodeProtectedPage(ProtectedSourceID, native); err != nil {
 		t.Fatal(err)
 	}
-	page, err = client.ReadContext(ctx, ProtectedSourceID, "", 4, 4096)
+	page, err = client.WithContext(ctx).Read(ProtectedSourceID, "", 4, 4096)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 {
 		t.Fatalf("delivered page %+v %v", page, err)
 	}
@@ -147,7 +138,7 @@ func TestProtectedSourceRead(t *testing.T) {
 		t.Fatalf("the native continuation left unsealed: %q", page.Next)
 	}
 	p.err = ErrOSAuthorizationRequired
-	if next, err := client.ReadContext(ctx, ProtectedSourceID, page.Next, 4, 4096); err != nil || next.Outcome != wire.HistoryPageOutcomeOSAuthorizationRequired || next.Next != page.Next || len(next.Records) != 0 {
+	if next, err := client.WithContext(ctx).Read(ProtectedSourceID, page.Next, 4, 4096); err != nil || next.Outcome != wire.HistoryPageOutcomeOSAuthorizationRequired || next.Next != page.Next || len(next.Records) != 0 {
 		t.Fatalf("next page: %+v, %v", next, err)
 	}
 	if got := p.last(t); got.Cursor != native.Next {
@@ -155,7 +146,7 @@ func TestProtectedSourceRead(t *testing.T) {
 	}
 	p.err = nil
 	p.during = func() { refuse.Store(true) }
-	page, err = client.ReadContext(ctx, ProtectedSourceID, "", 4, 4096)
+	page, err = client.WithContext(ctx).Read(ProtectedSourceID, "", 4, 4096)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomeNotPermitted || len(page.Records) != 0 || page.Next != "" {
 		t.Fatalf("a revoked source right still returned the page: %+v, %v", page, err)
 	}
@@ -171,7 +162,7 @@ func TestProtectedSourceRefusals(t *testing.T) {
 		var refuse atomic.Bool
 		p := &fakeProtected{covers: false, err: ErrOSAuthorizationRequired}
 		client := protectedHost(t, p, &refuse)
-		page, err := client.ReadContext(ctx, ProtectedSourceID, "", 1, 65536)
+		page, err := client.WithContext(ctx).Read(ProtectedSourceID, "", 1, 65536)
 		if err != nil || page.Outcome != wire.HistoryPageOutcomeForbidden || len(page.Records) != 0 || page.Next != "" {
 			t.Fatalf("%+v, %v", page, err)
 		}
@@ -179,7 +170,7 @@ func TestProtectedSourceRefusals(t *testing.T) {
 			t.Fatal("an uncovered source asked the protected path")
 		}
 		nilClient := protectedHost(t, nil, &refuse)
-		if page, err := nilClient.ReadContext(ctx, ProtectedSourceID, "", 1, 65536); err != nil || page.Outcome != wire.HistoryPageOutcomeForbidden {
+		if page, err := nilClient.WithContext(ctx).Read(ProtectedSourceID, "", 1, 65536); err != nil || page.Outcome != wire.HistoryPageOutcomeForbidden {
 			t.Fatalf("no protected path: %+v, %v", page, err)
 		}
 	})
@@ -187,7 +178,7 @@ func TestProtectedSourceRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var refuse atomic.Bool
 			client := protectedHost(t, &fakeProtected{covers: true, err: cause}, &refuse)
-			page, err := client.ReadContext(ctx, ProtectedSourceID, "", 1, 65536)
+			page, err := client.WithContext(ctx).Read(ProtectedSourceID, "", 1, 65536)
 			if err != nil || page.Outcome != wire.HistoryPageOutcomeForbidden || len(page.Records) != 0 || page.Next != "" {
 				t.Fatalf("%+v, %v", page, err)
 			}
@@ -198,7 +189,7 @@ func TestProtectedSourceRefusals(t *testing.T) {
 		refuse.Store(true)
 		p := &fakeProtected{covers: true, err: ErrOSAuthorizationRequired}
 		client := protectedHost(t, p, &refuse)
-		if page, err := client.ReadContext(ctx, ProtectedSourceID, "", 1, 65536); err != nil || page.Outcome != wire.HistoryPageOutcomeNotPermitted {
+		if page, err := client.WithContext(ctx).Read(ProtectedSourceID, "", 1, 65536); err != nil || page.Outcome != wire.HistoryPageOutcomeNotPermitted {
 			t.Fatalf("%+v, %v", page, err)
 		}
 		if len(p.requests) != 0 {
@@ -226,7 +217,7 @@ func TestProtectedSourceRefusals(t *testing.T) {
 			"attested row":   {forged, wire.HistoryPageOutcomeCorrupt},
 		} {
 			p.result = want.result
-			page, err := client.ReadContext(ctx, ProtectedSourceID, "", 2, 65536)
+			page, err := client.WithContext(ctx).Read(ProtectedSourceID, "", 2, 65536)
 			if err != nil || page.Outcome != want.outcome || len(page.Records) != 0 {
 				t.Fatalf("%s: %+v %v", name, page, err)
 			}

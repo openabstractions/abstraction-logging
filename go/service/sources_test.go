@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -12,9 +13,8 @@ import (
 
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
-	logging "github.com/openabstractions/abstraction-logging/go"
+
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
-	loggingclient "github.com/openabstractions/abstraction-logging/go/client"
 )
 
 type sourceFixture struct {
@@ -282,25 +282,25 @@ func TestSourceReaderRightsBeforeProbeAndRead(t *testing.T) {
 			t.Error("source host did not stop")
 		}
 	}()
-	client := loggingclient.NewSourceReaderWithTransport(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
+	client := wire.NewSourceReaderClient(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
 	denied.Store(true)
-	catalog, err := client.SourcesContext(context.Background())
+	catalog, err := client.Sources()
 	if err != nil || len(catalog.Sources) != 1 || catalog.Sources[0].Availability != wire.SourceAvailabilityPermissionDenied {
 		t.Fatalf("denied catalog %+v, %v", catalog, err)
 	}
 	if fixture.describe.Load() != 0 || fixture.read.Load() != 0 {
 		t.Fatalf("native adapter called before source authorization: describe=%d read=%d", fixture.describe.Load(), fixture.read.Load())
 	}
-	refused, err := client.ReadContext(context.Background(), fixture.id, "", 1, 65536)
+	refused, err := client.Read(fixture.id, "", 1, 65536)
 	if err != nil || refused.Outcome != wire.HistoryPageOutcomeNotPermitted || len(refused.Records) != 0 || refused.Next != "" || refused.AtEnd {
 		t.Fatalf("denied source read: %+v, %v", refused, err)
 	}
 	denied.Store(false)
-	catalog, err = client.SourcesContext(context.Background())
+	catalog, err = client.Sources()
 	if err != nil || len(catalog.Sources) != 1 || catalog.Sources[0].Availability != wire.SourceAvailabilityAvailable {
 		t.Fatalf("allowed catalog %+v, %v", catalog, err)
 	}
-	page, err := client.ReadContext(context.Background(), fixture.id, "", 1, 65536)
+	page, err := client.Read(fixture.id, "", 1, 65536)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 || page.Records[0].Record.Identity != nil {
 		t.Fatalf("allowed page %+v, %v", page, err)
 	}
@@ -342,9 +342,9 @@ func TestSourceReaderChecksStartAtEndRightsBeforeAndAfterProbe(t *testing.T) {
 			t.Error("source host did not stop")
 		}
 	}()
-	client := loggingclient.NewSourceReaderWithTransport(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
+	client := wire.NewSourceReaderClient(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
 	denied.Store(true)
-	refused, err := client.StartAtEndContext(context.Background(), fixture.id)
+	refused, err := client.StartAtEnd(fixture.id)
 	if err != nil || refused.Outcome != wire.HistoryPageOutcomeNotPermitted || len(refused.Records) != 0 || refused.Next != "" || fixture.endCalls.Load() != 0 {
 		t.Fatalf("denied start-at-end: %+v, %v; probes=%d", refused, err, fixture.endCalls.Load())
 	}
@@ -355,7 +355,7 @@ func TestSourceReaderChecksStartAtEndRightsBeforeAndAfterProbe(t *testing.T) {
 	}
 	result := make(chan reply, 1)
 	go func() {
-		page, err := client.StartAtEndContext(context.Background(), fixture.id)
+		page, err := client.StartAtEnd(fixture.id)
 		result <- reply{page, err}
 	}()
 	select {
@@ -410,14 +410,14 @@ func TestSourceReaderRechecksRightsAfterBlockedRead(t *testing.T) {
 			t.Error("source host did not stop")
 		}
 	}()
-	client := loggingclient.NewSourceReaderWithTransport(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
+	client := wire.NewSourceReaderClient(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
 	type reply struct {
 		page wire.SourcePage
 		err  error
 	}
 	result := make(chan reply, 1)
 	go func() {
-		page, err := client.ReadContext(context.Background(), fixture.id, "", 1, 65536)
+		page, err := client.Read(fixture.id, "", 1, 65536)
 		result <- reply{page, err}
 	}()
 	select {
@@ -439,4 +439,4 @@ func TestSourceReaderRechecksRightsAfterBlockedRead(t *testing.T) {
 
 type discardSink struct{}
 
-func (discardSink) Write(logging.Record) error { return nil }
+func (discardSink) Write(logstore.Record) error { return nil }

@@ -3,12 +3,11 @@ package logging
 import (
 	"context"
 	"errors"
+	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,9 +23,9 @@ import (
 // sinks this package builds [LOG-S11], and the one fallback that remains: a
 // local provider the application selects by name [LOG-S5].
 
-type sinkFunc func(Record) error
+type sinkFunc func(wire.Record) error
 
-func (f sinkFunc) Write(r Record) error { return f(r) }
+func (f sinkFunc) Write(r wire.Record) error { return f(r) }
 
 // stderrOf runs f with os.Stderr redirected and returns what f wrote there.
 func stderrOf(t *testing.T, f func()) string {
@@ -50,14 +49,10 @@ func stderrOf(t *testing.T, f func()) string {
 // The adopted sink: Default resolves abstraction.logging/sink@1 through the
 // facade. With no runtime installed, Handle queues the record and returns;
 // the eager Check and Close report the facade's resolution error, and the
-// record reaches no stderr, file or discard sink in its place.
+// record reaches no stderr, file or discard sink in its place. This runs the
+// real installed-runtime selection, which finds none in a test binary.
 func TestAdoptedSinkWithNoRuntimeFailsWithTheResolutionError(t *testing.T) {
 	handler := Default("no-runtime")
-	var selections atomic.Int32
-	handler.sink.(*adoptedSink).resolved.selectInstalled = func(context.Context) (bootstrap.Selection, error) {
-		selections.Add(1)
-		return bootstrap.Selection{}, bootstrap.ErrNoTrustedInstallation
-	}
 	var err error
 	stderr := stderrOf(t, func() {
 		err = handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelError, "startup record", 0))
@@ -69,17 +64,17 @@ func TestAdoptedSinkWithNoRuntimeFailsWithTheResolutionError(t *testing.T) {
 		t.Fatalf("the record was written to stderr: %q", stderr)
 	}
 	// The eager form reports the resolution error.
-	var refused *ResolutionError
+	var refused *resolution.Error
 	check := handler.Check(context.Background())
 	if !errors.As(check, &refused) {
-		t.Fatalf("Check with no runtime returned %T %v, want the facade's *ResolutionError", check, check)
+		t.Fatalf("Check with no runtime returned %T %v, want the facade's *resolution.Error", check, check)
 	}
 	if refused.Status != resolution.RuntimeUnavailable || refused.Capability != "abstraction.logging" ||
 		refused.Contract != "abstraction.logging/sink@1" || refused.LookedFor != "the installed runtime" {
 		t.Fatalf("resolution error %+v", refused)
 	}
-	if !errors.Is(check, bootstrap.ErrNoTrustedInstallation) || selections.Load() < 1 {
-		t.Fatalf("cause %v after %d selections, want the selection failure", check, selections.Load())
+	if !errors.Is(check, bootstrap.ErrNoTrustedInstallation) {
+		t.Fatalf("cause %v, want the selection failure", check)
 	}
 	if !strings.HasPrefix(check.Error(), "service resolution: runtime_unavailable: abstraction.logging/sink@1") {
 		t.Fatalf("message %q", check)
@@ -89,58 +84,6 @@ func TestAdoptedSinkWithNoRuntimeFailsWithTheResolutionError(t *testing.T) {
 	counts, err := handler.Close(ctx)
 	if !errors.As(err, &refused) || refused.Status != resolution.RuntimeUnavailable || counts.Failed != 1 || counts.Written != 0 {
 		t.Fatalf("Close with no runtime: %+v, %v", counts, err)
-	}
-}
-
-// The socket sink this package addresses by path fails the write when nobody
-// listens. It keeps no fallback of its own.
-func TestServiceSinkWithNobodyListeningFailsTheWrite(t *testing.T) {
-	sink := NewServiceSink(filepath.Join(t.TempDir(), "nothing.sock"))
-	defer sink.Close()
-	var err error
-	stderr := stderrOf(t, func() { err = sink.Write(Record{Schema: SchemaVersion, Msg: "x"}) })
-	if err == nil {
-		t.Fatal("a write to a service nobody listens on succeeded")
-	}
-	if stderr != "" {
-		t.Fatalf("the record was written to stderr instead of failing: %q", stderr)
-	}
-}
-
-// Degrading to a lower rung is the environment chain's LocalFallbackSink, a
-// local provider the application names: LegacyAuto builds it, or the
-// application constructs it.
-func TestLocalFallbackIsAProviderTheApplicationSelects(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv(EnvService, filepath.Join(dir, "deaf.sock"))
-	t.Setenv(EnvSink, filepath.Join(dir, "local.jsonl"))
-	fallback, ok := LegacyAuto("p").(*LocalFallbackSink)
-	if !ok {
-		t.Fatal("LegacyAuto with a service socket configured is not a LocalFallbackSink")
-	}
-	file := fallback.Local.(*FileSink)
-	defer file.Close()
-	defer fallback.Close()
-	if err := fallback.Write(Record{Schema: SchemaVersion, Time: At(time.Now()), Msg: "kept locally"}); err != nil {
-		t.Fatalf("the selected local fallback failed: %v", err)
-	}
-	b, err := os.ReadFile(file.Path())
-	if err != nil || !strings.Contains(string(b), "kept locally") {
-		t.Fatalf("local rung got %q, %v", b, err)
-	}
-	if SeparationOf(fallback) == SeparationPeer {
-		t.Fatal("a sink whose records can land in a file claims peer separation")
-	}
-
-	var local []Record
-	explicit := NewLocalFallbackSink(NewServiceSink(filepath.Join(dir, "nobody.sock")),
-		sinkFunc(func(r Record) error { local = append(local, r); return nil }))
-	defer explicit.Close()
-	if err := explicit.Write(Record{Schema: SchemaVersion, Msg: "x"}); err != nil || len(local) != 1 {
-		t.Fatalf("explicit local fallback: %v, %d records", err, len(local))
-	}
-	if NewLocalFallbackSink(NewServiceSink(filepath.Join(dir, "nobody.sock")), nil).Local != Sink(DiscardSink{}) {
-		t.Fatal("a nil local rung is not the discarding sink")
 	}
 }
 
@@ -158,7 +101,7 @@ func TestQuickstartCloseWithNoRuntimeReturnsTheResolutionError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	counts, err := h.Close(ctx)
-	var refused *ResolutionError
+	var refused *resolution.Error
 	if !errors.As(err, &refused) || refused.Status != resolution.RuntimeUnavailable ||
 		refused.Contract != "abstraction.logging/sink@1" {
 		t.Fatalf("Close with no runtime returned %v, want the facade's runtime_unavailable resolution error", err)
@@ -185,9 +128,6 @@ func TestCloseWithNothingLoggedReturnsNil(t *testing.T) {
 func TestAdoptedSinkClosedBeforeFirstRecordRefusesLaterRecords(t *testing.T) {
 	handler := Default("closed-early")
 	sink := handler.sink.(*adoptedSink)
-	sink.resolved.selectInstalled = func(context.Context) (bootstrap.Selection, error) {
-		return bootstrap.Selection{}, bootstrap.ErrNoTrustedInstallation
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if _, err := handler.Close(ctx); err != nil {

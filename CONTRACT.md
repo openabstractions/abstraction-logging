@@ -22,10 +22,7 @@ door — what this module is, how to obtain it, one example that runs.
 
 The conventions every OA contract carries are stated once in [CONVENTIONS.md](https://github.com/openabstractions/abstractions/blob/main/idl/CONVENTIONS.md); a rule here that applies one cites its `CONV-` id.
 
-The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD",
-"SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY" and "OPTIONAL" in this
-page are to be interpreted as described in BCP 14 (RFC 2119, RFC 8174) when,
-and only when, they appear in all capitals, as shown here.
+Key words follow idl/CONVENTIONS.md.
 
 A rule id such as `LOG-R1` is declared once, in bold brackets before its
 title, at the head of the rule it names; a citation that resolves to no rule
@@ -117,52 +114,29 @@ learn something new without every other implementation changing shape.
 
 ### [Sink](https://openabstractions.github.io/reference.html#concept-log.sink)
 
-Two kinds of sink answer this question: the **service sink**, resolved
-through the facade, and the **local sink**, the environment chain a
-provider selects by name. The service sink is the logging capability an
-application adopts: Go [Default](https://openabstractions.github.io/reference.html#concept-logging.default-handler), `Resolve` and `NewResolvedHandler`, and
-each language's `resolve_log`. `LOG-S11` governs its absent service, and
-`LOG-S12` and `LOG-S13` a service that disappears after binding. The local
-sink is Go `LegacyAuto` and `LegacyDefault`; `LOG-S1` to `LOG-S5` and
-`LOG-S8` describe it. The remaining rules on this page apply to the `Sink`
-interface either one implements.
+The **service sink**, resolved through the facade, answers this question.
+It is the logging capability an application adopts: Go [Default](https://openabstractions.github.io/reference.html#concept-logging.default-handler), `NewDefaultHandler`, `Resolve` and `Handler.Check`, and
+each language's `resolve_logging_sink`. `LOG-S11` governs its absent service, and
+`LOG-S12` and `LOG-S13` a service that disappears after binding. The
+logging service keeps records in its store (Go `go/service/store`), where
+the line-cap rules `LOG-S6`, `LOG-S9` and `LOG-S10` apply.
 
-**[LOG-S1] Machine property, not code choice.** Where a record goes MUST be
-a property of the machine, not a choice of the code that logs. An
-application says "log". It names no path, no host and no service, and the
-same call answers differently on two machines because the two machines
-offer different things.
+**[LOG-S1] Removed in 0.9.0.** The environment chain it described was
+removed with the local sink.
 
-**[LOG-S2] Service, then file, then nothing.** The chain MUST be a service,
-then a file, then nothing, in that order. A service can ask the kernel who
-sent a record and get an answer the sender cannot influence; a file can
-only be owned. Nothing above the chain chooses which fallback sink it lands
-on.
+**[LOG-S2] Removed in 0.9.0.** The environment chain it described was
+removed with the local sink.
 
-**[LOG-S3] Discards, never errors.** A machine that offers nothing MUST get
-a working sink that discards, and MUST NOT get an error. A library that
-logs MUST NOT fail because the application declined to configure logging,
-and MUST NOT decide on the application's behalf where the logs go.
+**[LOG-S3] Removed in 0.9.0.** The discarding sink at the end of the
+environment chain was removed with the local sink.
 
-**[LOG-S4] Degrade and say so once.** A configured sink that cannot be
-opened MUST degrade to the fallback sink below it and MUST say so once, on
-the standard error stream, and the program MUST start. Refusing to run
-because a log file could not be opened would make logging the most
-dangerous component in the system.
+**[LOG-S4] Removed in 0.9.0.** The environment chain it described was
+removed with the local sink.
 
-**[LOG-S5] Per record, not per process.** A service socket on the
-environment chain that cannot be reached MUST degrade per record, not per
-process. The record goes to the fallback sink below; the caller is not
-blocked and nothing retries inside its log statement, because the moment a
-program is logging heavily is the moment something is already going wrong.
-A service configured with nothing beneath it discards while it is
-unreachable, which is the honest reading of a chain whose last fallback
-sink is nothing. The degradation belongs to the chain, a provider the
-application selected, and in Go it is the named `LocalFallbackSink`. The
-local sink's socket fallback sink alone, Go `ServiceSink`, returns the
-failure to reach its service as the write's error. A retry lives in the
-service sink's asynchronous delivery loop (`LOG-S12`), which runs after the
-log statement that queued the record has returned.
+**[LOG-S5] Removed in 0.9.0.** The socket fallback of the environment chain was
+removed with the local sink. A retry lives in the service sink's
+asynchronous delivery loop (`LOG-S12`), which runs after the log statement
+that queued the record has returned.
 
 **[LOG-S6] Shrunk, never dropped or split.** A record over a sink's line
 cap MUST be shrunk until it fits and MUST be marked as shrunk. It MUST NOT
@@ -203,21 +177,14 @@ cap too small is something the application configured and a failure to
 write is something the disk did. This is the only size a sink refuses;
 every other oversized record shrinks.
 
-**[LOG-S7] Fan-out isolates failures.** A sink that fans out to several
-MUST NOT let one failure stop the others. A record reaching two of three
-places beats an exception in the caller's hot path.
+**[LOG-S7] Removed in 0.9.0.** The fan-out sink was removed with the local
+sink.
 
-**[LOG-S8] Heard even when the machine offers nothing.** The handler a
-program installs from the environment chain MUST be heard even when the
-machine offers nothing. The rule covers the environment-chain default,
-which in Go is `LegacyDefault` over the chain `LegacyAuto` reads. Where
-that chain lands on nothing, the default handler is the language's own text
-output on the standard error stream. A daemon nobody configured that says
-nothing at all is a defect in this module, and two daemons carried that
-fallback themselves before it lived here. The service-resolved default, Go
-`Default`, reports an absent runtime as the resolution error of `LOG-S11`.
-Its fallback is the native logger that the adopter installs explicitly
-beside the facade (`LOG-S15`).
+**[LOG-S8] Removed in 0.9.0.** The environment-chain default handler was
+removed with the local sink. The service-resolved default, Go `Default`,
+reports an absent runtime as the resolution error of `LOG-S11`. Its
+fallback is the native logger that the adopter installs explicitly beside
+the facade (`LOG-S15`).
 
 **[LOG-S11] Absent service is the resolution error.** A service sink MUST
 report an absent service as the facade's resolution error, and the record
@@ -239,8 +206,7 @@ returns the resolution error. Writing the
 record to the standard error stream, a file or a discarding sink in its
 place would hide the missing runtime from the operator who enabled
 logging, and the ruling names that substitution a defect. A fallback is the
-local sink the application selects by name: the environment chain above,
-or the native logger an adopter installs beside the facade (`LOG-S15`).
+native logger an adopter installs beside the facade (`LOG-S15`).
 
 **[LOG-S12] Bounded queue, backoff, rebind.** A bound service sink whose
 service disappears MUST keep its records in a bounded queue, MUST retry
@@ -262,7 +228,9 @@ asynchronous handler holds the policy:
   wait varied by up to 20% either way, and rebinds again before each retry.
   A handler over a client its application resolved rebinds through the
   resolve function the application supplied, and one given none retries the
-  same client.
+  same client. A record the writer cannot encode, or that the transport
+  refuses before sending it, is counted failed and leaves the queue, and
+  delivery continues with the next record.
 - Each delivery is bounded by a write timeout, 5 s by default. A delivery
   that times out is a failed delivery.
 - Closing drains the queue until the caller's deadline, or for 5 s when
@@ -328,7 +296,7 @@ service MUST make the loss visible in four typed ways.
 §5, §8). The Go service-owned provider rotates `records.jsonl` monthly and
 by size, removes expired completed segments by their newest write time,
 and removes the oldest completed segments to meet the encoded-byte limit
-(`go/retention.go`). The active writer remains protected under the same
+(`go/service/store/retention.go`). The active writer remains protected under the same
 mutex. The limit counts the active JSONL file and completed JSONL segments;
 filesystem metadata and allocation rounding are outside it. `logs_max_use`
 defaults to 10% of the file system capped at 4G and `logs_max_retention`
@@ -342,10 +310,54 @@ record larger than `logs_max_use` is refused by the provider and reported by
 the host's existing error callback. Collection failures are reported and
 prevent writes exceeding the bound. The runtime and standalone logging host
 select the accepted default; native providers may supply byte/age policy.
-Shared append-only `OpenFileSink` and adopter-owned log files keep their
-existing lifecycle. No durability receipt or record schema change is
+Adopter-owned log files keep their existing lifecycle. No durability receipt or record schema change is
 introduced. The person's controls over the retention keys are under
 [Next](#next).
+
+The tiered store counts saved gzip bytes, including unreadable completed
+segments. A damaged file remains until it is due by age or size. Age
+collection tries every due file. Size collection removes the oldest
+completed file first and stops there if removal fails. A zero limit tries
+every completed file and saves no new rows. Changes to resolved limits
+apply immediately. Earlier cursor positions remain gaps during the same
+open instance. Surviving segments keep their positions across a restart.
+A damaged final segment with unknown length reserves the decoder's
+segment limit before the next position is used.
+
+On Windows, removal opens the recorded segment name relative to the held
+archive folder and refuses links and folders. The same handle supplies
+file identity, size and write time and marks the matching file for deletion.
+Sharing and permissions can refuse the operation. OA counts the file
+until its name is gone and changes no attributes or permissions to remove it.
+Linux and macOS keep the existing healthy retention path during the
+Windows preview. Damaged segments there count and stay until the ruled
+private-folder check and rooted file-only unlink land. That rule admits
+the possibility of a name swap by another process of the same account
+between the metadata check and unlink.
+
+Removal failures keep the bytes counted and are reported. A write that
+fits still proceeds. The runtime keeps files within both limits when
+disk space runs out. Both limits still apply to completed files while
+appending is stopped. After a failed member write the store checks the
+physical end on the held file. When a cut is needed, it checks the
+restored end and syncs before appending or sealing again. Earlier saved
+history remains readable if the writer or its index cannot be saved.
+Readable segments keep a rebuilt index in memory when saving it fails.
+
+After a cut, or when an unindexed segment's native write time differs from
+the newest recorded `_oa_at` by more than two seconds early or one minute
+late, the store holds the rebuilt index in memory. It checks the rows
+again on the next start. Age uses the newest `_oa_at` while it is at or
+before the current time. Without such a time it uses the native write time.
+File checks always use the native write time, and a zero limit still applies.
+
+The store takes its writer lock before listing or changing history files.
+When it cannot take the lock, logging is unavailable and clients receive no
+empty history. The store leaves existing files and permissions intact. Once
+locked, a refused change leaves the healthy complete segments readable.
+Held by: `go/service/store/tiered_recovery_time_test.go`,
+`go/service/store/retention_test.go`, `serve/runtime_instance_test.go` and
+`monitor/logs_page_test.go`.
 
 **[LOG-S15] Native logger when no service is offered.** A service sink
 given the native logger an adopter installs beside the facade MUST send its
@@ -377,6 +389,213 @@ Go `DefaultWithNative(program, native slog.Handler)` and Python
 installation as `abstraction.ipc` finding no native client and no recorded
 installation, or, on Windows, default discovery's `runtime_unavailable` with
 no installation recorded in the registry.
+
+**[LOG-S16] Memory first, disk by policy.** The runtime's store is tiered
+(designs/0.9.0/logging.md §3.2; architect rulings 2026-11-22, Logging, A4 to
+A6). It applies to records applications write through the sink; the
+runtime's own trusted records are written as before.
+
+The host distinguishes rows that were not saved from rows that may be
+saved. An attempted row counts as not saved only after the store confirms
+its bytes are absent. Rows that may be saved have no position in this
+run's saved history. After a restart a whole member joins saved history
+in ordinary file order. The store releases pending reservations and
+never retries those rows. A caller that retries can create a duplicate.
+A direct runtime write reports which result applies. After a failed
+sync the host reports that earlier saved rows may be lost on computer
+stop. A later successful sync does not establish their durability.
+Application rows stay in the normal memory ring for its usual lifetime.
+The ring's persisted mark records the choice to save made at admission.
+Damaged files count toward the whole-store limit and contribute no
+bytes to any application's quota.
+
+For a held-back index, the daily budget uses the newest `_oa_at` while it
+is at or before the current time. Otherwise the index uses the native write
+day. The store restores daily budget use from those indexes at each start.
+
+- Every application record enters that application's memory ring: 1 MiB
+  per application and 64 MiB in total, the largest ring giving up its oldest
+  record first.
+- Records at or above the application's kept level are persisted. The kept
+  level is WARN, and the runtime's `--log-keep` selects another. Lower
+  levels stay in the ring, which `ReadMemory` serves (LOG-P11). The person's
+  per-application setting changes the level, and an application cannot
+  change its own.
+- A record the runtime writes directly under an application's emitter also
+  enters that application's ring, as persisted.
+- An ERROR also persists the application's context (architect ruling C4 of
+  2026-11-23). Context records are unpersisted records below their
+  program's kept level, each persisted once:
+  - **Before:** up to 256 of the application's records from the 30 s before
+    the ERROR, marked `logging.context = before_error`.
+  - **After:** the application's records for the 10 s after it, at most
+    128, marked `after_error`. A further ERROR in that window extends it
+    once, to at most 30 s after the first.
+  - **Others:** in the same before and after window, up to 64 records each
+    from the programs that served the application: the runtime, which
+    writes records about the application's requests, and each local
+    provider such a record names as having served the call. They are marked
+    `context_other`.
+  - At most 512 context records persist per ERROR. Each carries
+    `logging.context.anchor`, the ERROR's position in the runtime's memory
+    sequence: the memory instance and the sequence number. The ERROR
+    carries the same anchor.
+  - Context bytes count against the erroring application's daily budget and
+    quota, also after a restart, and the application's quota removes them
+    first among its rows. A persisted record stays attributed to its emitter
+    and is read under that emitter's rights. A shared interpreter is never
+    named as a serving program.
+- Records from one application with the same level, the same message with
+  digit runs masked and the same attribute keys collapse within 10 s. The
+  first is kept whole. One record with the last instance's message and
+  attributes then carries `logging.repeat.count`, `logging.repeat.first` and
+  `logging.repeat.last`. An open group writes its count at least once a
+  minute and at shutdown.
+- A token bucket per application admits 50 records per second with a burst
+  of 1,000, and ERROR and above have a second bucket of the same size.
+- Each application keeps at most 256 MiB of persisted history on disk, or a
+  tenth of `logs_max_use` when that is smaller. Past it, the store removes
+  that application's own oldest rows a segment at a time. A removed row
+  becomes blank space in its segment: every other row keeps its position,
+  and readers skip blank space.
+- Each application may cause at most 512 MiB of on-disk bytes per UTC day,
+  and applications together 2 GiB.
+- A record the rate limit, quota or budget keeps in memory is counted. A
+  summary record with `logging.limited.dropped`, `logging.limited.reason`
+  (`rate`, `quota`, `daily_budget` or `level`) and the top three masked
+  patterns in `logging.limited.top.1` to `.3` is written once a minute, once
+  an hour for an exhausted budget, and once an hour for at least 1,000
+  records below the kept level.
+- History is gzip segments in `<out>.history`. Each batch of at most 256 KiB
+  or 1 s is appended to the newest segment as one gzip member. A segment is
+  sealed at 4 MiB uncompressed with an index beside it. Cursors address the
+  uncompressed stream. On open the store cuts a torn final member off,
+  rebuilds a missing index, and seals a plain active file an earlier runtime
+  wrote into history.
+- The store syncs within a second of a batch holding an ERROR, at once for
+  ERROR+4 and above, within 30 s otherwise, and at shutdown.
+- None of this produces a notice to the person. A logging failure is reported
+  to the host and never fails the writer.
+
+**[LOG-S17] One statement adopts logging.** Each language's adoption is one
+statement after the import (designs/0.9.0/logging.md L2). The generator
+emits it from `logging.thrift`: the sink marked `adopt = "true"` and the
+`crash_hook` method. The statement resolves `abstraction.logging/sink@1`,
+attaches the language's existing asynchronous handler (`LOG-S12`) to the
+language's own logger where it has one, resolves
+`abstraction.logging/crash@1` and installs the generated crash hook
+(`LOG-S18`). The handle `start` returns is `Started`; C++ spells it
+`StartedLogging` beside `start_logging`. Its `debug`, `info`, `warn` and
+`error` write at `logging.thrift`'s `level_debug` to `level_error`.
+
+| language | statement | logger |
+|---|---|---|
+| Go | `defer logging.Start("my-app").Stop()` | `log/slog` default |
+| Python | `start("my-app")` from `abstraction.logging.adopt` | root `logging` logger |
+| JavaScript | `await start('my-app')` from `@openabstractions/facade/logging` | the returned `Started`, and `console` until `close` |
+| Rust | `abstraction_facade_logging::start("my-app")?` | the returned `Started`, and `logger()`; with `log-over-abstraction-logging`, `log`'s macros |
+| C++ | `abstraction::facade::start_logging("my-app")` | the returned `StartedLogging` |
+
+- With no runtime, Python, JavaScript, Rust and C++ raise, reject or return
+  the facade's resolution error (`LOG-S11`) and install nothing. Go binds
+  lazily as `Default` does: the handler's standard-error line names the
+  resolution error, and `Stop` writes it once more.
+- A runtime that offers the sink and refuses `crash@1` keeps logging. The
+  statement writes one WARN record saying crash reports are unavailable and
+  installs no hook.
+- Each language also takes an explicit machine or resolver, for tests and
+  applications that name their runtime.
+
+**[LOG-S18] Crashes are records the service builds.** A crash reaches the
+logging service as raw text, and the service builds one record from it at
+`logging.thrift`'s `crash_level`, ERROR+4, with message `crash` (designs/0.9.0/logging.md 3.6, L5; ruling A8 of
+2026-11-22). The service stamps the time and the proven caller, cuts each
+text on a character boundary keeping its head, and the store persists the
+program's records from before it (`LOG-S16`). A report whose `time` lies
+within the 24 hours before its arrival, and not after it, is recorded at
+that time, and the records the store persists before it are those before
+that time. Any other `time` is ignored, and the record carries the arrival
+time. The record's attributes:
+
+| key | value |
+|---|---|
+| `crash.kind` | `panic`, `exception`, `fatal` or `exit` |
+| `crash.source` | `hook`, `supervisor`, `dispatcher` or `launcher` |
+| `crash.value` | the panic value, or the exception's type and message; at most 16 KiB |
+| `crash.stack` | the language's own stack text; at most 64 KiB |
+| `crash.thread`, `crash.service`, `crash.method` | when known |
+| `crash.exit_code`, `crash.pid` | for a crash a supervisor observed |
+| `crash.<key>.truncated` | `true` on a text that was cut |
+
+A crash arrives one of four ways:
+
+- **Hook.** The generated hook of an adopting program captures the crash
+  its language raised, cuts each text to the bound `logging.thrift` declares,
+  drains its queued records for at most `crash_flush_timeout_ms`, calls
+  `crash@1` `Report` and waits for the reply for at most
+  `crash_report_timeout_ms`, then lets the process end as its language
+  would. `Report` is local only (`remote = "local"`): the service records
+  the proven caller, which across a gateway or a pairing would be the
+  wrong program. Go: `Stop`
+  recovers a panic of `main`'s goroutine. Python: `sys.excepthook` and
+  `threading.excepthook`. JavaScript: `uncaughtException`, which receives
+  unhandled rejections in Node's default mode. Rust: the panic hook. C++:
+  `std::set_terminate`, with `std::stacktrace` where the standard library
+  has it and an empty stack otherwise.
+- **Dispatcher.** A generated Go dispatcher that recovers a handler panic
+  writes it to standard error and, when the program installed its own
+  `log/slog` handler, to that handler on its own goroutine as one ERROR
+  record with `crash.source = dispatcher`. The process lives on, so the
+  record is ERROR. The runtime installs such a handler, which writes the
+  record to the runtime's own log.
+- **OA's supervisor.** OA's own Go programs send Go's fatal output to a
+  private file the supervisor creates for each launch and passes as an
+  inherited handle, never by path. After the exit the supervisor reads it
+  through its own handle: the runtime's crash reaches the runtime's next run
+  on another inherited handle, and that run writes it to its own log; the
+  runtime writes a provider's crash under the provider's program from its
+  launch record.
+- **Launcher.** A provider that launches an engine writes the engine's exit
+  with its code. A notable exit's record also carries the engine's last
+  output lines, at most 200 lines and 16 KiB, as `crash.output.private`.
+  Engine output can quote one app's prompt (KIT-P2), and `LOG-P12` keeps the
+  value to the provider and the person.
+
+No crash record carries an environment variable, a command line, local
+variables or memory. A crash can still carry a secret its exception message
+quotes; redaction (`LOG-S19`) covers that.
+
+**[LOG-S19] Redaction in the service.** The runtime's store redacts every
+record before it enters a memory ring or reaches the disk: application
+records, the runtime's own records and crash records (designs/0.9.0/logging.md
+3.7, L6; architect ruling C1 of 2026-11-23). Clients redact nothing, and
+generated code never renders an IDL field marked `secret = "true"` into a
+record.
+
+- The service first cuts an application record's message and each
+  attribute value to 16 KiB (`max_message_bytes`) on a character boundary, keeping the head, and
+  marks the record `logging.truncated = true`.
+- An attribute whose key's last dotted segment holds `password`, `passwd`,
+  `passphrase` or `secret`, or is or ends in `_` and one of `token`,
+  `authorization`, `auth`, `cookie`, `set_cookie`, `api_key`, `apikey`,
+  `access_key`, `secret_key`, `private_key`, `signing_key` or `credentials`,
+  has its value replaced by `[redacted]`. Case does not matter, `-` reads as
+  `_`, and a `.private` suffix is judged by the key it marks.
+- In the message, every other value, the job and each hop's text claims,
+  the credential shapes of go-core `redact.Values` are replaced, line by
+  line: header and field values under a secret name, bearer credentials,
+  URL user information, provider key prefixes, JSON Web Tokens and AWS
+  access key ids. Google API keys are replaced as well.
+- `logging.redacted` lists the replaced attribute keys, sorted and
+  comma-separated, with `msg` for the message.
+- Redaction replaces text and evaluates nothing (`LOG-R9`), and a debug
+  package applies it again. The owned audit path of `LOG-S6`, which keeps
+  every supplied value, is the one write path it leaves alone: the runtime
+  builds those records from names, outcomes and digests. Records an earlier
+  runtime stored keep what it stored.
+
+Held by: `go/service/store/redact_test.go` and `go/service/redaction_test.go`.
+
 
 ### Identity
 
@@ -431,9 +650,7 @@ genuine stamp and a forgery are the same bytes.
 evidence received by a receiver, not verification established by it.** A
 wire-level `verified` MUST be preserved as an attributed claim, and stands,
 to the receiver, as an assertion at most. Nothing is stripped on send or on
-accept — the earlier form of this rule stripped every verified attestation
-at both sites, which made a two-hop chain unreachable and a relay's genuine
-stamp indistinguishable from a forgery by destroying both.
+accept.
 
 **[LOG-I6] A receiving service appends what it independently established
 about its immediate peer, as a new hop, and overwrites nothing.** The hops
@@ -482,11 +699,8 @@ assessor does not hold, or a record altered after the binding — stands
 and including the bound hop, so a message, an attribute, a level, the
 writer's claim or the bound subject changed afterwards breaks it. DKIM (RFC
 6376) is the ancestor: evidence travelling with the message, verifiable
-without trusting what carried it. Divergences records the declared
-departure: the key is symmetric, HMAC-SHA256, because every platform
-furnishes it and the assessor that holds the key is the trust root of its
-own sink; a verifier can therefore forge what it verifies, and this is not
-the mechanism for a reader that must not be trusted with that. The bound
+without trusting what carried it. The key is symmetric, HMAC-SHA256;
+Divergences records that departure. The bound
 bytes are the record as canonical JSON — keys sorted, no HTML escaping, no
 trailing newline — which is RFC 8785's shape for the ASCII this module
 writes and is **unproven against a second language** beyond it.
@@ -543,40 +757,17 @@ and this module has no transport yet on which that case arises.
 
 ### Pages
 
-Naming this stops "the service will handle it" from standing in for a
-design.
+**[LOG-P1] Removed in 0.9.0.** The separation a file sink reported was
+removed with the local sink and its file and socket providers.
 
-**[LOG-P1] A sink says what it actually enforces, and there are three
-answers.**
+**[LOG-P2] Removed in 0.9.0.** As `LOG-P1`.
 
-| level | enforces | cannot do |
-| --- | --- | --- |
-| `none` | nothing. Attribution is by claim only | anything |
-| `owner` | one file per account, enforced by the operating system | separate two applications run by one account |
-| `peer` | the kernel's own answer about the connection: account, process, image | — |
+**[LOG-P3] Removed in 0.9.0.** As `LOG-P1`.
 
-A sink that cannot answer enforces nothing, which is the safe reading.
-
-**[LOG-P2] `owner` is read from the mechanism the filesystem is enforcing,
-not from the path convention.** A per-account path is advice; the mode on
-disk is the mechanism, and a world-writable file separates nothing however
-carefully its name suggests otherwise.
-
-**[LOG-P3] Where a platform's access control cannot be read through this
-interface, the sink reports `none`.** That is an admission rather than a
-policy: a mode check on a platform that enforces with access-control lists
-would be answering a question about a number that platform never set, and
-anything deciding on separation must refuse rather than assume.
-
-**[LOG-P4] A sink MUST report the separation the running platform can
-actually enforce, and MUST NOT report the separation its mechanism
-enforces elsewhere.** The runtime's logging service keeps this rule: it
-binds every caller through [Program](https://openabstractions.github.io/reference.html#concept-identity.listener-program-need) proof on Windows, Linux and macOS
-(`go/service/service.go`, `receiver.Write`). The standalone socket
-provider (`go/service.go`, `Server`) does not: a sink that forwards to it
-reports `peer` on every platform, while its peer-credential lookup answers
-on Linux alone (`go/peer_linux.go`) and returns an error elsewhere, so on
-those platforms every record it forwards is unattributed.
+**[LOG-P4] The logging service attests every caller through the platform.**
+It binds every caller through [Program](https://openabstractions.github.io/reference.html#concept-identity.listener-program-need) proof on Windows, Linux and macOS
+(`go/service/service.go`, `receiver.Write`) and appends what the platform
+established as the record's next hop.
 
 #### Retained-history pages
 
@@ -625,9 +816,9 @@ The read response confirms retrieved history. The `Sink` interface's
 or write-only provider cannot establish history availability. Runtime
 registration advertises the reader only for a provider implementing it; a
 logging host stopping withdraws both contracts. The Go sink, reader and
-observer wait `client.DefaultTimeout`, two seconds, per call unless the
-transport, `Observer.WithTimeout` or the call's context sets another
-limit. A history policy answers within that wait: the installed runtime
+observer wait the runtime's default call budget (`ipc_default_call_budget_ms`,
+five seconds) per call unless the transport or the call's context sets
+another limit. A history policy answers within that wait: the installed runtime
 bounds its rights decision to 500 ms and answers `policy_unavailable` past
 it. Caller waiting cancellation uses shared IPC and does not cancel
 accepted writes. Filesystem operations remain subject to OS completion; the
@@ -665,6 +856,27 @@ an intersecting live typed block conservatively refuses the coarse call. Typed
 app checks import applicable legacy history blocks. This overlap imports blocks
 only; an old history permit grants no new app-log selector.
 
+**[LOG-B1] A box is an emitter.** A record from a boxed caller carries its
+box subject as the emitter (LOG-P5, identity ID-O1). No launcher captures a
+boxed program's output yet; one that does stamps its lines with the box
+subject (logging ruling A9). The box reads its own records, and
+the person reads every box's. Another caller reads a box's records under LOG-P6
+with a rule naming that box. A box names only a box as a one-app target: the
+service never prepares a target from a path a box names, and answers
+`forbidden`. The boxes of one app share one budget (daily bytes, rate and
+quota), counted on `box:<app>` and kept apart from the app outside a box.
+The system's log sources (`source-reader@1`) are an operator read: a box is
+refused `forbidden` and its catalogue lists each source as permission denied.
+So is every application's whole history (`reader@1`): a box is refused
+`forbidden` before any policy runs. A box never names an application-log
+target in a rights check or a permission request: preparing one reads the
+file it names (rights `ResourceProfile.ReadsLocalFiles`).
+Tests: `TestBoxesOfOneAppShareOneBudget`, `TestABoxSubjectIsACallerStamp`,
+`TestABoxNeverReadsTheSystemsLogs`, `TestABoxNeverReadsEveryApplicationsHistory`,
+serve `TestBoxedProgramsReachTheRuntimeAsTheirBoxes` (each box writes a record
+and reads it back; the other box and the image outside a box read nothing of
+it).
+
 **[LOG-P7] Page bounds.** Each call copies at most 256 physical rows and 1 MiB from one observed
 retained-history position before target filtering. Outgoing distinct emitter
 checks stop before exceeding the shared 256-resource limit or the actual encoded
@@ -693,6 +905,13 @@ at an empty physical end, then scans once more and checks a fresh final batch.
 Wait remains within 0..30000 ms with bounded waiters and disconnect cancellation.
 Selection admission is checked even for an empty or wholly excluded page.
 
+`ReadComplete` answers `gap` without records or cursor movement when the store
+knows of a gap anywhere in retained history at the end of the scan. The gate
+rechecks the caller's rights before returning that result. A full read starts
+with an empty cursor and returns `page` on every continuation through `at_end`.
+It covers the selected app's retained rows as read by those pages. Rows already
+removed by the app's quota lie outside that history.
+
 **[LOG-P10] Retained usage.** `HistoryReader.Usage` uses the same native
 admission and history-read authority as `Read`, rechecked before delivery.
 An available answer reports retained physical record bytes and effective active
@@ -707,6 +926,12 @@ first-record read and keep retention and cleanup ownership. An earlier reader@1
 may return `unknown_method`; a caller reports usage unavailable. Existing
 Read-only native providers keep their Read capability and return unavailable
 for Usage.
+
+Tiered usage counts the active file's physical size, including a member
+that may be saved. If the file size cannot be read, it counts the known
+bytes plus the full attempted member. An unopened active writer leaves
+completed saved bytes available to Usage. Oldest uses readable saved
+rows from this run. Bytes with no readable saved row return `unavailable`.
 
 **[LOG-P9] Records about the caller.** `ReadAboutCaller` returns the
 records the receiving runtime wrote about the proven caller's own requests,
@@ -725,6 +950,8 @@ and LOG-P8; the cursor also binds `since` and the read mode. A read with an
 empty cursor seeks to `since`: it skips retained segments last written before
 it and positions inside the next segment by the instant the sink wrote each
 row, starting one minute early, and still filters each row by record time.
+A time seek visits a segment whose index is held back even if its native
+write time is older than the requested window.
 Every row a retained sink appends, attributed or not, carries a private sink
 instant; earlier readers ignore it. The sink writes it under its append lock,
 nondecreasing in file order and continuing after a restart from the newest
@@ -733,7 +960,7 @@ without the instant, written by an earlier runtime before the first stamped
 row, is placed by its record time. Records the engine writes
 under its
 own program stay under application-log@1. Held by:
-`go/service/caller_log_test.go`, `go/seek_test.go`, `abstraction-facade/go/grants/caller_log_test.go`,
+`go/service/caller_log_test.go`, `go/service/store/seek_test.go`, `abstraction-facade/go/grants/caller_log_test.go`,
 `serve/runtime_inference_log_test.go` and `serve/application_v3_gateway_audit_test.go`.
 
 `ApplicationLogPage` uses the closed `HistoryPageOutcome` vocabulary. Selection
@@ -744,6 +971,77 @@ and set `at_end` false. Caller identity and framing failures use the reply error
 channel. `Page`, `PageOutcome`, `reader@1` and `observer@1` retain their published
 wire shape and legacy refusal behavior.
 
+**[LOG-P11] Reading memory.** `reader@2` `ReadMemory` reads the
+runtime's memory rings (LOG-S16) under architect ruling A3 of 2026-11-22:
+memory reads are a `reader@2` method, and a page holds at most 256 records
+or 1 MiB. It is additive under CONV-V1; an earlier `reader@2` answers
+`unknown_method`.
+
+- A page holds records of one application or of all, every level, oldest
+  first in the order the runtime admitted them. `memory_only` keeps only
+  records the store held in memory alone at admission, so a reader that
+  also reads retained history sees each record once.
+- Bounds are 1..256 records and 1..1048576 encoded Record bytes. The reply
+  also fits one default IPC frame, so a page may stop short of `max_bytes`
+  with `at_end` false. Ring scans are bounded; an empty page that advances is
+  progress.
+- An empty cursor starts at the oldest record held. `end` fixes the current
+  end. At an empty end the call waits up to `wait_ms` (0..30000) for a record
+  to enter a ring, then reads once more; cancellation ends the wait.
+- `missed` reports that records of the selection left memory after the
+  supplied cursor and before the page; the page continues from the oldest
+  record still held. A cursor binds caller, selection, captured target and
+  the memory instance; after a runtime restart it returns `gap`. A memory
+  cursor given to `Read` or `Observe`, or a history cursor given to
+  `ReadMemory`, returns `gap`.
+- Admission (architect ruling A7, owner choice O3): the selection and every
+  distinct emitter are decided as LOG-P6 decides them for `Read`, and an
+  old history permit grants no app-log selector.
+- A program reading its own records needs no rule: a one-app target whose
+  program is the caller's Program-proven program, compared by file
+  identity. The target string only selects, and the emitter filter returns
+  only rows stamped with that program, or with its file key. A replaced
+  executable at the same path follows the captured identity rules, as rights
+  does, and reads the earlier binary's rows. A shared interpreter is
+  excluded, since every script it runs is the same program (RIGHTS-R22).
+  This applies to `Read` and `Observe` as well. The runtime's own program is
+  matched by the serving runtime process, by process id and creation time,
+  and another process of its image is an ordinary program (ruling of
+  2026-11-27).
+- The person reads every application's records in memory through their own
+  log viewer. The runtime names it: an admitted Panel image, by file
+  identity, whose `reader@1` whole-history read is permitted, which a typed
+  application-log block refuses (LOG-P6). Other operator programs, the CLI
+  among them, read memory only for their own program or under an
+  application-log rule, since memory records exist in no file the caller
+  could read itself (ruling O3, 4a). The decision is rechecked after every
+  wait and before records return.
+- The person's own log viewer also reads the runtime's own records through
+  `Read` and `Observe` under the same admission and recheck. No other target
+  is admitted this way.
+- `missed` reports only applications the caller may read.
+- A provider without memory rings returns `unsupported`.
+
+Held by: `go/service/store/ring_read_test.go`,
+`abstraction-facade/go/runtime/log_memory_read_test.go`,
+`serve/logs_memory_test.go`, `serve/logs_memory_panel_windows_test.go`,
+`serve/logs_panel_runtime_windows_test.go`, `monitor/logging_memory_test.go` and
+`mcp-gateway/agent_start_capture_ring_test.go`.
+
+**[LOG-P12] Private values.** An attribute whose key ends `.private` is
+stored as written and reaches only the record's emitter and the person's own
+log viewer (ruling O4 of 2026-11-22). The service removes it from the record
+on every other read: `reader@1` `Read` and `observer@1` `Observe`, which name
+no emitter, and `reader@2` `Read`, `Observe`, `ReadAboutCaller` and
+`ReadMemory`. The emitter is compared by file identity as `LOG-P11` compares
+a caller's own program; a shared interpreter reads no private value this way.
+For records the runtime's program emitted, the emitter is the serving runtime
+process, and another process of its image is an ordinary program on every read
+path, `view@1` and `package@1` included.
+The person's viewer is the one `LOG-P11` names. Held by:
+`go/service/redaction_test.go`, `go/service/serving_test.go` and
+`serve/logs_runtime_image_windows_test.go`.
+
 Native Go clients and facade resolvers request exactly @2 and validate its
 bounded empty-progress pages. Resolution never falls back to @1. Generated
 bindings expose the same wire operations in the other supported languages.
@@ -753,13 +1051,13 @@ The selector's first-use metadata describes eligibility for that explicit
 permission request. It promises no automatic popup on `Read` or `Observe`.
 Legacy whole-history first-use remains suppressed.
 
-The Go adoption path is to resolve `ResolveLogApplicationReader`, select a
+The Go adoption path is to resolve `ResolveLoggingReaderV2`, select a
 program through `ApplicationLogTarget{Selection: ApplicationLogSelectionOneApp,
 Program: program}`, and read its bounded page. When consent is needed, the
 caller builds its explicit permission selection with action
 `abstraction.logging/history.read`, resource profile
 `abstraction.logging/application-log@1`, and selector `one` whose document
-`ApplicationLogPermissionTarget(program)` encodes. The document contains only
+is the generated encoding of `ApplicationLogResource{Program: program}`. The document contains only
 the requested program; the trusted Rights owner captures its key. An `all`
 selection contains no target document and explicitly includes the receiving
 account's present and future OA emitters. After consent, the caller retries
@@ -794,6 +1092,13 @@ The initial source IDs are `windows/application`, `windows/system`,
 a platform adapter report `unsupported`. A native query that finds an
 operating-system access refusal reports `permission_denied`. A source
 descriptor does not probe protected log content.
+
+`macos/oslog` reads the unified log through `/usr/bin/log show --style
+ndjson` at its default, error and fault levels. Its cursor holds the last
+entry's time in microseconds, the number of entries read at that time and a
+hash of them. A read that no longer finds those entries, because retention
+removed them or the log changed, returns `gap`. Entries follow their
+wall-clock time; an entry stamped earlier than the cursor's time is skipped.
 
 Each source read is authorized before the native adapter is probed or called.
 It uses the existing exact action `abstraction.logging/history.read` with the
@@ -832,9 +1137,8 @@ bounds, and returns the typed outcome `os_authorization_required`. Once the
 person answered `once`, and until the helper's page arrives within the claim
 window, the same read refuses with `os_authorization_pending`. The helper runs
 the same Windows adapter for the Security channel alone, with the same fixed
-arguments and bounds; its `wevtutil.exe` child gets a fixed environment
-(`SystemRoot` and `windir` from the Windows directory, `PATH` the system
-directory alone, `LC_ALL=C`) and nothing of the helper's own. Its page is held in memory for at most 120 seconds,
+arguments and bounds; it reads the channel through the Event Log API
+(`wevtapi.dll`) in its own process and starts no child. Its page is held in memory for at most 120 seconds,
 validated, sanitized and sealed by the same rules as an adapter's page, and
 returned once, to the same program, for the same source, cursor and bounds;
 the caller's final source right is checked before it is returned. Nothing
@@ -860,6 +1164,17 @@ first read may be undetectable. Restart and detectable retention loss return
 `gap`. This operation does not watch, subscribe, or promise complete event
 capture.
 
+`SourceReader.FollowSource(cursor, wait_ms)` is `Read`'s form that waits
+(ruling 49.8). It takes a cursor `Read` or `StartAtEnd` returned, which names
+its source, and returns the entries after it under `Read`'s largest bounds as
+soon as there are any, waiting at most `wait_ms` (0..30000) on the platform's
+own notification for that source. The source-specific right is checked before
+native access and again after every wake. A wait that ends with no entries
+returns `page` with no records, `at_end` and the supplied cursor. A source
+whose platform offers no notification answers the entries it already has, as
+`Read` does, and otherwise `unsupported`. An earlier
+source-reader@1 service answers `unknown_method`.
+
 A `SourceRecord` reuses the common `Record` for normalized time, level,
 message and string attributes. Its `Record.identity` is empty. Native provider
 and process fields travel in the separate `ProducerClaim`, which has no
@@ -870,6 +1185,167 @@ contain sensitive content; this service makes no universal redaction claim,
 and the caller needs the exact source right to receive it. A source read is a
 direct bounded access; `Sink.Write` remains one-way and provides no checkpoint
 acknowledgement for copying external records.
+
+### The unified view
+
+One view of every log the reader may read: OA's own records and the
+operating system's logs, merged by time (architect ruling C3 of 2026-11-23
+and decisions/RULING-2026-11-23-logging-package-view.md, section 4; stage
+L7). The service is `abstraction.logging/view@1`, `ViewReader`.
+
+**[LOG-V1] One selection, two reads.** A `ViewSelection` names programs
+(empty: every program the reader may read), fixed native source ids, whether (`include_oa`)
+OA records are included, a lowest level, a text and a window from `since` to
+`until` (absent: now). `include_oa` false with no sources is `invalid`. `Read`
+returns up to `max_rows` (1..256) rows newest first from `until` toward
+`since`; `next` continues toward older rows. `Observe` returns the rows
+after its cursor, oldest first, waiting up to `wait_ms` (0..30000) for one;
+an empty cursor starts at the current end, and its continuation is
+`follow`. Every `Read` page also carries `follow`, the `Observe` cursor at
+the end as of that read. A page fits one default IPC frame and may hold
+fewer rows than asked while `at_end` is false: the service stops scanning
+at the caller's deadline less a reply margin. Both methods are local.
+
+**[LOG-V2] Each row under its own right.** An OA record is admitted as
+`reader@2` admits it: the reader's own program needs no rule, the person's
+own log viewer (`LOG-P11`) reads every program, and every other emitter is
+decided by `application-log@1` with its blocks. A native row is admitted by
+`history.read` on `source:<id>`; the person's own log viewer reads every
+source except `windows/security`, which stays under its own right and
+`LOG-N1`, and a boxed program reads no native source (`LOG-B1`). A named
+program or source the reader may not read is listed in `refused`, decided
+from rights alone; programs reached through an empty `programs` list are
+never listed. Rights are decided again on every page and every wait; no
+decision is kept across them; a decision that cannot be obtained makes the
+page `unavailable`, never a refusal. A box naming a program path gets it
+refused without the path being opened, and a box with an empty `programs`
+list reads its own records.
+
+**[LOG-V3] What a row shows, and what a filter matches.** A row is a
+`ViewRow`: `source` `oa` with the attributed `program`, or a source id with
+its untrusted `ProducerClaim`, and its `tier` (`memory`, `disk` or
+`native`). OA records carry `LOG-S19`'s redaction and `LOG-P12`'s private
+rule; native rows are redacted with the same catalogue. A native row's level
+is its platform severity on OA's scale (error 8, warning 4, info 0, debug
+-4), in the view and in a debug package alike; a source reader keeps the
+platform's own scale. `min_level` and
+`text` (1..256 bytes, any case, on the message and attribute values)
+match only what the reader receives, so a search never matches a value the
+row would not show. Crash records (`LOG-S18`) and error-context records
+(`LOG-S16`) keep their attributes, which a viewer marks.
+
+**[LOG-V4] Cursors fail open.** A cursor is sealed to the caller, the
+selection's digest and per-source positions: for `Read` a time boundary and
+the count of rows of each source already returned at that instant; for
+`Observe` the memory rings' instance and sequence and each native source's
+own cursor. A cursor sealed for another caller or another selection is
+`invalid`. A cursor an earlier runtime sealed, and a position that no longer
+resolves after a restart or a retention change, continue from the time
+boundary, or `until` for a cursor that cannot be read, or the current end
+for `Observe`; the page's `gaps` names each source that may have lost or
+repeated rows, and the service writes one log line. The outcomes are
+`page`, `invalid` and `unavailable`; `forbidden` is reserved and never
+returned, since every caller reads at least its own records.
+
+The Panel's Logs page and `openabstractions logs` read through `view@1`.
+
+Held by: `go/service/view_windows_test.go` and `go/service/view_test.go`.
+
+### Debug packages
+
+A debug package is one zip a person or an application hands to whoever helps
+them, prepared by the logging service (architect ruling C2 of 2026-11-23,
+stage L10). The service is `abstraction.logging/package@1`, `Packager`.
+
+**[LOG-K1] Prepare, then Read.** `Prepare(PackageRequest)` names up to 32 programs,
+or all programs the caller may read with `all_programs`, a window of at most
+`package_window_ms` (7 days) from `since` to `until`, fixed native source
+ids, and whether to include private values. It answers at once: `accepted`
+with an id; `invalid`; `busy` when the caller has two packages in
+preparation or four kept, or the service four in preparation or sixteen
+kept (the person's own log viewer is never refused by the service-wide
+counts); `unavailable` when the store keeps no history; or `forbidden` when
+the caller may prepare no package at all, a boxed program (`LOG-B1`). A
+caller whose every requested item is refused still gets `accepted`; the
+manifest lists the refusals. The service prepares the package in the
+background, bounded to 10 minutes. `Read(id, offset, wait_ms)` waits up to
+`wait_ms` (0..30000) while the package is preparing and answers once:
+`preparing` only when the wait expired, then chunks of at most
+`package_chunk_bytes` (64 KiB) with `offset`, `total` and `eof`; `failed`
+when preparation ended without a package; `unavailable` when the file could
+not be read now and a retry may succeed; `invalid` for an offset outside the
+package or a wait out of range. There is no job record and no Activity row
+(decisions/RULING-2026-11-23-logging-package-view.md, section 1). Both
+methods are local (`remote = "local"`).
+
+**[LOG-K2] Format `oa-debug-package` version 1.** A zip written with Go's
+standard library:
+
+- `records.ndjson`: every record of the window as one `ViewRow` per line,
+  the generated JSON on one line, in time order. `source` is `oa` for an OA
+  record, with `program` the program the runtime attributed it to, and the
+  source id for a native row, with its `ProducerClaim`. `tier` says where it
+  was read: `disk`, `memory` or `native`. Persisted records and memory-ring
+  records that stayed in memory both appear, each once; error-context rows
+  (`LOG-S16`) carry their marks.
+- `crashes/NNNN.json`: each crash record (`LOG-S18`) again as one `ViewRow`.
+- `manifest.json`, written last: the generated `PackageManifest` with the
+  window, the preparation time, the runtime's version, the operating system,
+  each requested program and source as `included` with its record count,
+  `refused` or `unavailable`, record counts by kind (`records`, `crashes`,
+  `context`, `native`), gaps, redaction counts by kind (`secret`, `private`,
+  `home`) and the size and SHA-256 of every other member.
+
+**[LOG-K3] Each item under its own right.** `all_programs` selects the
+programs the caller may read; a program it may not read is neither listed
+nor counted. A program the caller named and may not read is listed as
+`refused`, decided from rights alone before any record is looked at, so the
+state says nothing about its activity. A named program is decided as a
+one-app `reader@2` `Read`: the caller's own program needs no grant, the
+person's own log viewer (`LOG-P11`) reads every program, and every other
+program is decided by `application-log@1`, whose per-emitter blocks then
+apply to its records. A named native source is decided by `history.read` on
+`source:<id>` and listed as `refused` when the caller may not read it. The
+person's own log viewer reads every source except `windows/security`, which
+stays under its own right and `LOG-N1`. Records of another account are never
+included (decisions/RULING-2026-11-23-logging-package-view.md, section 3).
+
+**[LOG-K4] Redaction again.** The service applies `LOG-S19`'s catalogue to
+every record again, which covers records an earlier runtime stored. A value
+under a key ending `.private` is dropped unless the requester is the
+record's emitter, or the requester is the person's own log viewer and asked
+for private values. The account's home folder in any text becomes `~`. The
+manifest counts each kind.
+
+**[LOG-K5] Kept one hour, read by the requester alone.** The package is a
+file in the service's own folder, `<history file>.packages`, which the
+service keeps a plain folder: a link or junction in its place is removed,
+never followed. It is deleted `package_kept_ms` (one hour) after it is ready
+or failed, when the runtime stops, and at the next start; the folder is
+swept of the service's own file names alone. Only the program and account
+that prepared it read it; any other caller gets `unknown` for its id, which
+never discloses that the package exists. The Panel's Save in the Logging
+section and `openabstractions logs package` write it where the person
+chooses; the CLI never replaces an existing file.
+
+**[LOG-K6] Reserved attribute keys.** These keys are reserved for the
+service and for attachments (0.9.1, stage L10b): an application writes them
+only as their definition says.
+
+| key | meaning |
+|---|---|
+| `logging.context` | `before_error`, `after_error` or `context_other` (`LOG-S16`) |
+| `logging.context.anchor` | the ERROR a context record belongs to (`LOG-S16`) |
+| `logging.redacted` | the keys redaction replaced (`LOG-S19`) |
+| `logging.truncated` | `true` on a record whose message or an attribute value a writer or the service cut to `max_message_bytes` (`LOG-S19`) |
+| `attachment.digest` | the SHA-256 digest of a binary the application uploaded through storage `content-writer@1` |
+| `attachment.media_type` | that binary's media type |
+| `attachment.name` | its display name |
+
+A 0.9.0 package holds no attachments.
+
+Held by: `go/service/package_windows_test.go`, `go/service/package_test.go`,
+`serve/logs_package_test.go` and `monitor/logging_package_test.go`.
 
 ## Outcomes
 
@@ -898,11 +1374,25 @@ acknowledgement for copying external records.
 | `HistoryReader.Read` / `HistoryObserver.Observe` page | 1..256 records | — |
 | page byte budget | 1..65536 encoded-record bytes | — |
 | `HistoryObserver.Observe` wait | 0..30000 ms | — |
-| Go sink/reader/observer default per-call wait | `client.DefaultTimeout`, 2 s | — |
+| `ReadMemory` page | 1..256 records and 1..1048576 encoded-record bytes, within one IPC frame | LOG-P11 |
+| `ReadMemory` wait | 0..30000 ms | LOG-P11 |
+| debug package window | at most 7 days, `package_window_ms` | LOG-K1 |
+| debug package chunk | at most 65536 bytes, `package_chunk_bytes` | LOG-K1 |
+| debug packages | 2 in preparation and 4 kept per caller, 4 in preparation and 16 kept in all; 200,000 OA records or 256 MiB, and 10,000 rows per native source, each | LOG-K1 |
+| debug package `Read` wait | 0..30000 ms | LOG-K1 |
+| view page | 1..256 rows within one default IPC frame | LOG-V1 |
+| view `Observe` wait | 0..30000 ms | LOG-V1 |
+| view selection | 0..64 distinct programs of at most 1024 bytes, 0..8 distinct sources, text 1..256 bytes | LOG-V1 |
+| view `Read` scan | 200,000 OA records examined per page, from 5 minutes before the boundary widening fourfold | LOG-V1 |
+| debug package kept | one hour, `package_kept_ms` | LOG-K5 |
+| Go sink/reader/observer default per-call wait | `ipc_default_call_budget_ms`, 5 s | — |
 | history policy decision budget | 500 ms, past which the runtime answers `policy_unavailable` | — |
 
 ## Divergences
 
+- **LOG-S14.** An older build can save an index after a repair whose day
+  reflects the repair time. A valid index keeps its existing behavior.
+  Ordinary application quota compaction can restart the file's age.
 - **LOG-I5.** RFC 9440 §2.4 sanitises an unauthenticated `Client-Cert`
   field away; a receiver here keeps the incoming field, at its standing,
   because `LOG-I4` and the reader's need for the evidence outrank the
@@ -913,16 +1403,22 @@ acknowledgement for copying external records.
   key is the trust root of its own sink, so a verifier can forge what it
   verifies. This is not the mechanism for a reader that must not be
   trusted with that.
-- **LOG-P4.** A sink that forwards to the standalone socket provider
-  reports `peer` on every platform, while that provider's peer-credential
-  lookup answers on Linux alone. The runtime's logging service is outside
-  this gap.
 
 ## Not built
 
-- The native logger of `LOG-S15` in C++, Rust and JavaScript, planned for
-  0.9.0 with the design's `ResolveLogOr`, `resolve_log_or` and
-  `resolveLogOr`.
+- Crashes no in-process hook can report through the generated client: a Go
+  panic on another goroutine or a fatal error in an adopting program, a
+  Python fatal signal (`faulthandler`), a C++ or Rust native fault, a C++
+  exception on another thread under MSVC, and a crash of the Asks
+  presenter. Ruling 4 of decisions/RULINGS-2026-11-23-logging-adoption-crash.md
+  routes each: native faults through the operating system's crash reports,
+  Go and Python through a crash output handle the service holds, both in
+  0.9.1, and the presenter through its supervisor in L2b.
+- The runtime's own memory ring dies with the runtime; its crash record
+  carries the stack and exit code, and its persisted records remain.
+- The native logger of `LOG-S15` in C++, Rust and JavaScript (owner,
+  2026-09-15). Held until 0.9.0. Go has `DefaultWithNative`, and Python has
+  `resolved_handler(native=...)`.
 - An owned retention mutation API for retained history; complete
   retention/replay subscriptions remain implementation work.
 - Standalone macOS Unix-socket calls lack Program proof and fail closed.
@@ -936,7 +1432,7 @@ acknowledgement for copying external records.
 
 ## What a conformance run can reach
 
-One driver exists, in Go, at `go/cmd/replay`, and the eight scenarios in
+One driver exists, in Go, at `go/cmd/replay`, and the scenarios in
 `testdata/scenarios/` are green against it on Windows and on Linux. Every
 rule above is therefore **proven against one implementation and UNPROVEN
 against any second**, which for a module whose claim is that several
@@ -944,9 +1440,8 @@ languages agree on one record format is the gap that matters: a green
 against one implementation proves that it agrees with itself.
 
 **Reachable by a driver alone**, needing nothing but the machine it runs
-on. Thirty-three rules, eight scenarios: the shape of one encoded record, a
-reader refusing a schema, the delegation chain and each way it degrades, an
-oversized record shrinking, a record whose retained metadata alone will not
+on: the shape of one encoded record, a reader refusing a schema, an
+oversized record shrinking in the service's store, a record whose retained metadata alone will not
 fit, a cap too small for any record at all, a message of three-byte
 characters cut to fit without splitting one, the identity chain along a
 real two-hop path, a contradiction that must survive, and three attacks on
@@ -954,35 +1449,23 @@ the chain — a forged earlier hop, an unauthorised relay, evidence altered
 after it was bound — plus a forged binding, none of which is promoted, and
 a record that arrives with no chain.
 
-**Declared and reached by no scenario**, eight rules, each for a stated
-reason:
+**Declared and reached by no scenario**, each for a stated reason:
 
 | rule | why no scenario reaches it |
 | --- | --- |
-| `LOG-S7` | fanning out to several sinks needs a failing sink the vocabulary has no way to build, and inventing one for a rule this small buys a green nobody needed |
 | `LOG-I3` | a naming convention for mechanisms. A driver that named parties instead would still answer with tokens, and no expectation could tell which it meant |
-| `LOG-P2` | the mode is enforced on some platforms and not on others, so the same scenario would demand two different answers |
-| `LOG-P3` | reachable only on a platform whose access control this interface cannot read, which is exactly the platform where the answer is a constant |
-| `LOG-P4` | as above, and it is the rule the standalone socket provider does not keep |
-| `LOG-S11` | the scenario vocabulary scripts the environment chain and has no facade resolver to leave absent. Each language's facade tests reach it instead: Go `TestAdoptedSinkWithNoRuntimeFailsWithTheResolutionError`, `TestResolveVerifiedWithNoRuntimeIsTheResolutionError` and the facade client's `TestNoRuntimeInstalledIsAResolutionError`; Python `test_adopted_logging_with_no_runtime_fails_and_substitutes_nothing`; C++ `facade_resolution_error`; Rust `adopted_sink_with_no_runtime_is_the_resolution_error`; JavaScript `absence.mjs` |
-| `LOG-S12`, `LOG-S13` | the scenario vocabulary scripts one write at a time and has no clock, outage or queue. The shared fault `conformance/faults/sink-outage` reaches both in every language's tests instead: Go `TestSinkOutageFixture` and `TestBoundHandlerDeliversRecordsLoggedWhileTheRuntimeRestarts`; Python `test_sink_outage.py` and `test_handler.py`; C++ ctest `logging_sink_outage`; Rust `sink_outage_fixture`; JavaScript `test/logging.test.mjs` |
+| `LOG-S11` | the scenario vocabulary has no facade resolver to leave absent. Each language's facade tests reach it instead: Go `TestAdoptedSinkWithNoRuntimeFailsWithTheResolutionError`, `TestExplicitHandlerWithNoRuntimeIsTheResolutionError` and the facade client's `TestNoRuntimeInstalledIsAResolutionError`; Python `test_adopted_logging_with_no_runtime_fails_and_substitutes_nothing`; C++ `facade_resolution_error`; Rust `adopted_sink_with_no_runtime_is_the_resolution_error`; JavaScript `absence.mjs` |
+| `LOG-S12`, `LOG-S13` | the scenario vocabulary scripts one write at a time and has no clock, outage or queue. The shared fault `conformance/faults/sink-outage` reaches both in every language's tests instead: Go `TestSinkOutageFixture` and `TestBoundHandlerDeliversRecordsLoggedWhileTheRuntimeRestarts`; Python `test_sink_outage.py` and `test_handler.py`; C++ ctest `logging_sink_outage`; Rust `sink_outage_fixture` and, through `log::info!`, `log-over-abstraction-logging` `sink_outage_through_log_macros`; JavaScript `test/logging.test.mjs` |
 
-**Reached against a benched chain, and separately against a kernel.** The
-scenarios hand the driver what a platform's attester answered, so the
-arithmetic of the chain is judged on any machine. The same path — a
-writer, a relay and a receiver on three unix sockets, the kernel stamping
-both links — is run by this implementation's own tests on Linux, and
-nowhere else: the standalone socket provider's peer-credential lookup
-answers on one platform of three, and on the other two that provider
-records that it could not attest and every record it accepts is
-unattributed with that reason. The runtime's logging service binds callers
-through Program proof on all three.
+**Reached against a benched chain.** The scenarios hand the driver what a
+platform's attester answered, so the arithmetic of the chain is judged on
+any machine. The runtime's logging service binds callers through Program
+proof on Windows, Linux and macOS (`LOG-P4`).
 
 **Not reachable by any run, in any language but one.** Python, C++, Rust
 and JavaScript have generated record codecs and logging clients, and
 Python and C++ read the shared record fixtures in `testdata/records/`. No
-second driver runs these scenarios. Until one does, a green proves that an
-implementation agrees with itself.
+second driver runs these scenarios.
 
 **The shared runner's page.** The driver contract page carries this
 module's section: its verdicts, the shape of its answers and the

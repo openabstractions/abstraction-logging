@@ -1,14 +1,13 @@
 package service
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/openabstractions/abstraction-identity/placetest"
-	logging "github.com/openabstractions/abstraction-logging/go"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 )
 
 func TestApplicationHistoryFixtureCapturesShortAlias(t *testing.T) {
@@ -23,7 +22,7 @@ func TestApplicationHistoryFixtureCapturesShortAlias(t *testing.T) {
 	// The image is deliberately absent: there is no file key to hide a
 	// mismatch between the raw DOS alias and the captured canonical name.
 	program := filepath.Join(short, "not-installed.exe")
-	captured, err := logging.PrepareApplicationResource(program)
+	captured, err := logstore.PrepareApplicationResource(program)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +41,7 @@ func TestApplicationHistoryFixtureCapturesShortAlias(t *testing.T) {
 	if got := scan.Rows[0].Emitter.Resource(); got != captured {
 		t.Fatalf("fixture emitter was not captured: got %+v want %+v", got, captured)
 	}
-	page, err := reader.ReadContext(context.Background(), wire.ApplicationLogTarget{
+	page, err := reader.Read(wire.ApplicationLogTarget{
 		Selection: wire.ApplicationLogSelectionOneApp, Program: program,
 	}, "", 1, 512)
 	if err != nil || page.Outcome != wire.HistoryPageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "selected" || !page.AtEnd {

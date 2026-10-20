@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 	"errors"
-	logging "github.com/openabstractions/abstraction-logging/go"
-	client "github.com/openabstractions/abstraction-logging/go/client"
+	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -12,21 +12,18 @@ import (
 )
 
 func TestObservationDisconnectReleasesSlot(t *testing.T) {
-	f, e := logging.OpenFileSink(filepath.Join(t.TempDir(), "history"))
+	f, e := logstore.OpenFileSink(filepath.Join(t.TempDir(), "history"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer f.Close()
 	s := &observingSink{FileSink: f, entered: make(chan struct{})}
 	h, endpoint, _ := observationHost(t, s, false)
-	c, e := client.NewObserver(endpoint).WithTimeout(35 * time.Second)
-	if e != nil {
-		t.Fatal(e)
-	}
+	c := wire.NewHistoryObserverClient(waitingFrameClient(endpoint))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, e := c.ObserveContext(ctx, "", 1, 65536, 30000); done <- e }()
+	go func() { _, e := c.WithContext(ctx).Observe("", 1, 65536, 30000); done <- e }()
 	select {
 	case <-s.entered:
 	case <-time.After(3 * time.Second):
@@ -55,10 +52,10 @@ func TestObservationDisconnectReleasesSlot(t *testing.T) {
 		runtime.Gosched()
 	}
 	// Cancellation concerns observation only: writing and a fresh observation remain usable.
-	if e = client.New(endpoint).Log(1, "after canceled wait", nil); e != nil {
+	if e = wire.NewSinkClient(frameClient(endpoint)).Write(testLogRecord(1, "after canceled wait")); e != nil {
 		t.Fatal(e)
 	}
-	p, e := c.ObserveContext(context.Background(), "", 1, 65536, 1000)
+	p, e := c.Observe("", 1, 65536, 1000)
 	if e != nil || len(p.Records) != 1 || p.Records[0].Msg != "after canceled wait" {
 		t.Fatalf("fresh call %+v %v", p, e)
 	}

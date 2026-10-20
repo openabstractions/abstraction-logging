@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"github.com/openabstractions/abstraction-identity/listen"
-	logging "github.com/openabstractions/abstraction-logging/go"
+
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
-	client "github.com/openabstractions/abstraction-logging/go/client"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,7 +16,7 @@ import (
 )
 
 type observingSink struct {
-	*logging.FileSink
+	*logstore.FileSink
 	entered chan struct{}
 	once    sync.Once
 }
@@ -33,8 +33,8 @@ func (s *observingSink) ObserveRechecked(ctx context.Context, c string, n, b, w 
 
 type writeOnly struct{}
 
-func (writeOnly) Write(logging.Record) error { return nil }
-func observationHost(t *testing.T, out logging.Sink, denied bool) (*Host, string, <-chan error) {
+func (writeOnly) Write(logstore.Record) error { return nil }
+func observationHost(t *testing.T, out logstore.Sink, denied bool) (*Host, string, <-chan error) {
 	t.Helper()
 	if runtime.GOOS == "darwin" {
 		t.Skip("current Program proof limitation")
@@ -65,7 +65,7 @@ func observationHost(t *testing.T, out logging.Sink, denied bool) (*Host, string
 	return h, endpoint, done
 }
 func TestObservationGeneratedServiceWakeAndShutdown(t *testing.T) {
-	f, e := logging.OpenFileSink(filepath.Join(t.TempDir(), "history"))
+	f, e := logstore.OpenFileSink(filepath.Join(t.TempDir(), "history"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -75,17 +75,14 @@ func TestObservationGeneratedServiceWakeAndShutdown(t *testing.T) {
 	if !h.ObservationAvailable() {
 		t.Fatal("missing advertisement")
 	}
-	observer, e := client.NewObserver(endpoint).WithTimeout(35 * time.Second)
-	if e != nil {
-		t.Fatal(e)
-	}
+	observer := wire.NewHistoryObserverClient(waitingFrameClient(endpoint))
 	type result struct {
 		p wire.Page
 		e error
 	}
 	done := make(chan result, 1)
 	go func() {
-		p, e := observer.ObserveContext(context.Background(), "", 1, 65536, 30000)
+		p, e := observer.Observe("", 1, 65536, 30000)
 		done <- result{p, e}
 	}()
 	select {
@@ -93,7 +90,7 @@ func TestObservationGeneratedServiceWakeAndShutdown(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("observer not entered")
 	}
-	if e = client.New(endpoint).Log(1, "observed IPC", nil); e != nil {
+	if e = wire.NewSinkClient(frameClient(endpoint)).Write(testLogRecord(1, "observed IPC")); e != nil {
 		t.Fatal(e)
 	}
 	var p wire.Page
@@ -108,7 +105,7 @@ func TestObservationGeneratedServiceWakeAndShutdown(t *testing.T) {
 	}
 	// Same reusable observer gets a fresh budget; host cancellation drains its wait.
 	go func() {
-		p, e := observer.ObserveContext(context.Background(), p.Next, 1, 65536, 30000)
+		p, e := observer.Observe(p.Next, 1, 65536, 30000)
 		done <- result{p, e}
 	}()
 	h.Close()
@@ -126,22 +123,22 @@ func TestObservationUnsupportedAndUnauthorized(t *testing.T) {
 	if h.ObservationAvailable() {
 		t.Fatal("advertised unsupported provider")
 	}
-	p, e := client.NewObserver(endpoint).ObserveContext(context.Background(), "", 1, 65536, 0)
+	p, e := wire.NewHistoryObserverClient(waitingFrameClient(endpoint)).Observe("", 1, 65536, 0)
 	if e != nil || p.Outcome != wire.PageOutcomeUnsupported {
 		t.Fatalf("unsupported %+v %v", p, e)
 	}
-	p, e = client.NewReader(endpoint).ReadContext(context.Background(), "", 1, 65536)
+	p, e = wire.NewHistoryReaderClient(frameClient(endpoint)).Read("", 1, 65536)
 	if e != nil || p.Outcome != wire.PageOutcomeUnavailable {
 		t.Fatalf("legacy read changed %+v %v", p, e)
 	}
-	f, e := logging.OpenFileSink(filepath.Join(t.TempDir(), "private"))
+	f, e := logstore.OpenFileSink(filepath.Join(t.TempDir(), "private"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer f.Close()
 	s := &observingSink{FileSink: f, entered: make(chan struct{})}
 	_, endpoint, _ = observationHost(t, s, true)
-	p, e = client.NewObserver(endpoint).ObserveContext(context.Background(), "", 1, 65536, 30000)
+	p, e = wire.NewHistoryObserverClient(waitingFrameClient(endpoint)).Observe("", 1, 65536, 30000)
 	refused, ok := e.(*wire.ServiceError)
 	if !ok || refused.Code != "wrong_user" || len(p.Records) != 0 {
 		t.Fatalf("authority %+v %v", p, e)

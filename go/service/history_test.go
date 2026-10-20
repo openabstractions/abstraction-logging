@@ -6,9 +6,9 @@ import (
 	"fmt"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
-	logging "github.com/openabstractions/abstraction-logging/go"
+
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
-	loggingclient "github.com/openabstractions/abstraction-logging/go/client"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,7 +20,7 @@ import (
 // This published native provider implements the old Read signature only.
 // Adding Usage to the generated service must preserve its existing Read path.
 type legacyReadOnlyHistory struct {
-	logging.Sink
+	logstore.Sink
 	reader interface {
 		Read(string, int64, int64) (wire.Page, error)
 	}
@@ -39,7 +39,7 @@ func requireHistoryProgramProof(t *testing.T) {
 
 func TestUsageThroughGeneratedServiceRechecksReadAuthority(t *testing.T) {
 	requireHistoryProgramProof(t)
-	sink, err := logging.OpenRetainedFileSink(filepath.Join(t.TempDir(), "usage"), logging.LogsRetention{MaxUse: 4096})
+	sink, err := logstore.OpenRetainedFileSink(filepath.Join(t.TempDir(), "usage"), logstore.LogsRetention{MaxUse: 4096})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,13 +72,13 @@ func TestUsageThroughGeneratedServiceRechecksReadAuthority(t *testing.T) {
 			t.Error("host did not stop")
 		}
 	}()
-	reader := loggingclient.NewReader(listen.Endpoint(fmt.Sprintf("lu-%d", os.Getpid())))
-	got, err := reader.UsageContext(ctx)
+	reader := wire.NewHistoryReaderClient(frameClient(listen.Endpoint(fmt.Sprintf("lu-%d", os.Getpid()))))
+	got, err := reader.WithContext(ctx).Usage()
 	if err != nil || got.Usage == nil || got.Usage.MaxUse == nil || *got.Usage.MaxUse != 4096 || got.Usage.MaxRetentionMs != nil || got.Usage.RetainedBytes != 0 {
 		t.Fatalf("usage: %+v %v", got, err)
 	}
 	allowed.Store(false)
-	got, err = reader.UsageContext(ctx)
+	got, err = reader.WithContext(ctx).Usage()
 	var refused *wire.ServiceError
 	if !errors.As(err, &refused) || refused.Code != CodeForbidden || got.Usage != nil {
 		t.Fatalf("revoked usage: %+v %v", got, err)
@@ -89,12 +89,12 @@ func TestHistoryThroughGeneratedService(t *testing.T) {
 	requireHistoryProgramProof(t)
 	for _, denied := range []bool{false, true} {
 		t.Run(fmt.Sprint(denied), func(t *testing.T) {
-			sink, err := logging.OpenFileSink(filepath.Join(t.TempDir(), "private-history"))
+			sink, err := logstore.OpenFileSink(filepath.Join(t.TempDir(), "private-history"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer sink.Close()
-			if err := sink.Write(logging.Record{Schema: 1, Time: logging.Timestamp{Time: time.Now().UTC()}, Msg: "retained 日本語\n"}); err != nil {
+			if err := sink.Write(logstore.Record{Schema: 1, Time: logstore.Timestamp{Time: time.Now().UTC()}, Msg: "retained 日本語\n"}); err != nil {
 				t.Fatal(err)
 			}
 			endpoint := listen.Endpoint(fmt.Sprintf("lh-%d-%t", os.Getpid(), denied))
@@ -153,8 +153,8 @@ func TestHistoryThroughGeneratedService(t *testing.T) {
 				t.Fatalf("gap: %+v %v", gap, err)
 			}
 			// The end word through the service and the validating reader client.
-			reader := loggingclient.NewReaderWithTransport(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
-			end, err := reader.ReadContext(context.Background(), logging.EndCursor, 256, 65536)
+			reader := wire.NewHistoryReaderClient(listen.FrameClient{Endpoint: endpoint, Timeout: time.Second, MaxFrame: 1 << 20})
+			end, err := reader.Read(logstore.EndCursor, 256, 65536)
 			if err != nil || end.Outcome != wire.PageOutcomePage || len(end.Records) != 0 || !end.AtEnd || end.Next != page.Next {
 				t.Fatalf("end: %+v %v, want the continuation %q", end, err, page.Next)
 			}

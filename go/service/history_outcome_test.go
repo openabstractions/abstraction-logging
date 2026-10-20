@@ -42,7 +42,7 @@ func TestSourceCatalogUnavailableIsTyped(t *testing.T) {
 	}
 	fixture := &sourceFixture{id: "windows/application"}
 	reader := recoverySourceHost(t, fixture, func(context.Context, *identity.Peer, string, string) error { return ErrSourcePolicyUnavailable })
-	catalog, err = reader.SourcesContext(context.Background())
+	catalog, err = reader.Sources()
 	if err != nil || catalog.Outcome != wire.SourceCatalogOutcomeUnavailable || len(catalog.Sources) != 0 || fixture.describe.Load() != 0 {
 		t.Fatalf("policy outage %+v, %v", catalog, err)
 	}

@@ -46,10 +46,9 @@ func TestProtectedRunnerEnvironment(t *testing.T) {
 			t.Fatalf("the child inherited %s (all: %v)", key, seen)
 		}
 	}
-	if path, err := (protectedCommandRunner{}).CommandPath("wevtutil.exe"); err != nil || !strings.EqualFold(filepath.Dir(path), system) {
-		t.Fatalf("wevtutil path %q %v", path, err)
-	}
-	if _, err := (protectedCommandRunner{}).CommandPath("cmd.exe"); err == nil {
-		t.Fatal("the protected runner resolved another command")
+	for _, name := range []string{"wevtutil.exe", "cmd.exe"} {
+		if _, err := (protectedCommandRunner{}).CommandPath(name); err == nil {
+			t.Fatalf("the protected runner resolved %s", name)
+		}
 	}
 }

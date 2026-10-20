@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	"log/slog"
 	"strings"
 	"sync"
@@ -14,12 +15,12 @@ import (
 
 type recordingSink struct {
 	mu      sync.Mutex
-	records []Record
+	records []wire.Record
 	fail    atomic.Int32    // fail this many deliveries first
 	ready   <-chan struct{} // when set, delivery begins after the fixture enqueues its batch
 }
 
-func (s *recordingSink) Write(r Record) error {
+func (s *recordingSink) Write(r wire.Record) error {
 	if s.ready != nil {
 		<-s.ready
 	}
@@ -56,9 +57,9 @@ func newStalledSink(honour bool) *stalledSink {
 	return &stalledSink{started: make(chan string, 64), release: make(chan struct{}), honour: honour}
 }
 
-func (s *stalledSink) Write(r Record) error { return s.WriteContext(context.Background(), r) }
+func (s *stalledSink) Write(r wire.Record) error { return s.WriteContext(context.Background(), r) }
 
-func (s *stalledSink) WriteContext(ctx context.Context, r Record) error {
+func (s *stalledSink) WriteContext(ctx context.Context, r wire.Record) error {
 	s.calls.Add(1)
 	select {
 	case s.started <- r.Msg:
@@ -78,15 +79,15 @@ func (s *stalledSink) WriteContext(ctx context.Context, r Record) error {
 // plainStalled hides WriteContext so the worker cannot cancel it.
 type plainStalled struct{ *stalledSink }
 
-func (s plainStalled) Write(r Record) error {
+func (s plainStalled) Write(r wire.Record) error {
 	return s.stalledSink.WriteContext(context.Background(), r)
 }
 
 // quiet is a failure callback that keeps the default reporter off.
 func quiet(error, AsyncCounts) {}
 
-func asyncRecord(msg string) Record {
-	return Record{Schema: SchemaVersion, Time: At(time.Unix(0, 0).UTC()), Msg: msg}
+func asyncRecord(msg string) wire.Record {
+	return wire.Record{Schema: 1, Time: wire.FormatTimestamp(time.Unix(0, 0).UTC()), Msg: msg}
 }
 
 func closeWithin(t *testing.T, s *AsyncSink, d time.Duration) (AsyncCounts, error) {

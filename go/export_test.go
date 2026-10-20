@@ -1,13 +1,15 @@
 package logging
 
-import (
-	"log/slog"
+import "time"
 
-	"github.com/openabstractions/abstraction-identity/listen"
-)
+// NativeRecheckInterval is the native fallback's recheck interval, for the
+// external fallback tests [LOG-S15].
+func NativeRecheckInterval() time.Duration { return nativeRecheckInterval }
 
-// NewResolvedNativeHandler is NewResolvedHandler with a native handler, for
-// the fallback tests that serve their own resolver [LOG-S15].
-func NewResolvedNativeHandler(program, endpoint string, server listen.ServerExpectation, native slog.Handler) *Handler {
-	return newAdoptedHandler(resolvedSinkFor(endpoint, server), &Options{Program: program, Native: native})
+// SetNativeRecheckInterval shortens the recheck for a test and returns the
+// function that restores it.
+func SetNativeRecheckInterval(d time.Duration) (restore func()) {
+	saved := nativeRecheckInterval
+	nativeRecheckInterval = d
+	return func() { nativeRecheckInterval = saved }
 }

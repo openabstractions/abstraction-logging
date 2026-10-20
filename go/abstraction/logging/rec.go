@@ -6,6 +6,10 @@ import "time"
 
 import "runtime/debug"
 
+import "log/slog"
+
+import "context"
+
 type Raw = string
 
 func escByte(out []byte, c byte) []byte {
@@ -197,6 +201,63 @@ func encList[T any](out []byte, v []T, depth int, enc func([]byte, *T, int) []by
 	}
 	out = pad(out, depth)
 	return append(out, ']')
+}
+
+// CrashKind is an open vocabulary: a reader keeps a word it has never heard, so
+// a value may be none of the constants below. CrashKind(word) and string(v)
+// convert between the raw word and the vocabulary.
+type CrashKind string
+
+const (
+	CrashKindPanic     CrashKind = "panic"
+	CrashKindException CrashKind = "exception"
+	CrashKindFatal     CrashKind = "fatal"
+)
+
+// CrashKindValues returns every member of CrashKind in declaration order, in a new slice.
+func CrashKindValues() []CrashKind {
+	return []CrashKind{CrashKindPanic, CrashKindException, CrashKindFatal}
+}
+
+// IsKnown reports whether v is a declared member of CrashKind.
+func (v CrashKind) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of CrashKind.
+func (v CrashKind) Known() bool {
+	switch v {
+	case CrashKindPanic, CrashKindException, CrashKindFatal:
+		return true
+	}
+	return false
+}
+
+// CrashOutcome is an open vocabulary: a reader keeps a word it has never heard, so
+// a value may be none of the constants below. CrashOutcome(word) and string(v)
+// convert between the raw word and the vocabulary.
+type CrashOutcome string
+
+const (
+	CrashOutcomeRecorded    CrashOutcome = "recorded"
+	CrashOutcomeUnavailable CrashOutcome = "unavailable"
+	CrashOutcomeForbidden   CrashOutcome = "forbidden"
+	CrashOutcomeInvalid     CrashOutcome = "invalid"
+)
+
+// CrashOutcomeValues returns every member of CrashOutcome in declaration order, in a new slice.
+func CrashOutcomeValues() []CrashOutcome {
+	return []CrashOutcome{CrashOutcomeRecorded, CrashOutcomeUnavailable, CrashOutcomeForbidden, CrashOutcomeInvalid}
+}
+
+// IsKnown reports whether v is a declared member of CrashOutcome.
+func (v CrashOutcome) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of CrashOutcome.
+func (v CrashOutcome) Known() bool {
+	switch v {
+	case CrashOutcomeRecorded, CrashOutcomeUnavailable, CrashOutcomeForbidden, CrashOutcomeInvalid:
+		return true
+	}
+	return false
 }
 
 // PageOutcome is a closed vocabulary. Its numeric values are private implementation
@@ -692,6 +753,158 @@ func (v ApplicationLogSelection) Known() bool {
 	return ok
 }
 
+// CompleteLogOutcome is a closed vocabulary. Its numeric values are private implementation
+// tags; String and ParseCompleteLogOutcome preserve the exact wire words.
+type CompleteLogOutcome uint32
+
+const (
+	CompleteLogOutcomePage                    CompleteLogOutcome = 1
+	CompleteLogOutcomeGap                     CompleteLogOutcome = 2
+	CompleteLogOutcomeUnavailable             CompleteLogOutcome = 3
+	CompleteLogOutcomeInvalid                 CompleteLogOutcome = 4
+	CompleteLogOutcomeRecordTooLarge          CompleteLogOutcome = 5
+	CompleteLogOutcomeCorrupt                 CompleteLogOutcome = 6
+	CompleteLogOutcomeUnsupported             CompleteLogOutcome = 7
+	CompleteLogOutcomeForbidden               CompleteLogOutcome = 8
+	CompleteLogOutcomeNotPermitted            CompleteLogOutcome = 9
+	CompleteLogOutcomeOSAuthorizationRequired CompleteLogOutcome = 10
+	CompleteLogOutcomeOSAuthorizationPending  CompleteLogOutcome = 11
+	CompleteLogOutcomeIncomplete              CompleteLogOutcome = 12
+)
+
+// String returns v's exact wire word, or the empty string for an invalid value.
+func (v CompleteLogOutcome) String() string {
+	word, _ := v.WireName()
+	return word
+}
+
+// WireName returns v's exact wire word and whether v names a member.
+func (v CompleteLogOutcome) WireName() (string, bool) {
+	switch v {
+	case CompleteLogOutcomePage:
+		return "page", true
+	case CompleteLogOutcomeGap:
+		return "gap", true
+	case CompleteLogOutcomeUnavailable:
+		return "unavailable", true
+	case CompleteLogOutcomeInvalid:
+		return "invalid", true
+	case CompleteLogOutcomeRecordTooLarge:
+		return "record_too_large", true
+	case CompleteLogOutcomeCorrupt:
+		return "corrupt", true
+	case CompleteLogOutcomeUnsupported:
+		return "unsupported", true
+	case CompleteLogOutcomeForbidden:
+		return "forbidden", true
+	case CompleteLogOutcomeNotPermitted:
+		return "not_permitted", true
+	case CompleteLogOutcomeOSAuthorizationRequired:
+		return "os_authorization_required", true
+	case CompleteLogOutcomeOSAuthorizationPending:
+		return "os_authorization_pending", true
+	case CompleteLogOutcomeIncomplete:
+		return "incomplete", true
+	}
+	return "", false
+}
+
+// ParseCompleteLogOutcome returns the member named by an exact wire word.
+func ParseCompleteLogOutcome(word string) (CompleteLogOutcome, bool) {
+	switch word {
+	case "page":
+		return CompleteLogOutcomePage, true
+	case "gap":
+		return CompleteLogOutcomeGap, true
+	case "unavailable":
+		return CompleteLogOutcomeUnavailable, true
+	case "invalid":
+		return CompleteLogOutcomeInvalid, true
+	case "record_too_large":
+		return CompleteLogOutcomeRecordTooLarge, true
+	case "corrupt":
+		return CompleteLogOutcomeCorrupt, true
+	case "unsupported":
+		return CompleteLogOutcomeUnsupported, true
+	case "forbidden":
+		return CompleteLogOutcomeForbidden, true
+	case "not_permitted":
+		return CompleteLogOutcomeNotPermitted, true
+	case "os_authorization_required":
+		return CompleteLogOutcomeOSAuthorizationRequired, true
+	case "os_authorization_pending":
+		return CompleteLogOutcomeOSAuthorizationPending, true
+	case "incomplete":
+		return CompleteLogOutcomeIncomplete, true
+	}
+	return CompleteLogOutcome(0), false
+}
+
+// MarshalText preserves the member's exact wire word for standard text users,
+// including JSON object keys. Invalid and zero values are refused.
+func (v CompleteLogOutcome) MarshalText() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return []byte(word), nil
+}
+
+// UnmarshalText accepts an exact wire word and refuses unknown text.
+func (v *CompleteLogOutcome) UnmarshalText(text []byte) error {
+	word, ok := ParseCompleteLogOutcome(string(text))
+	if !ok {
+		return &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	*v = word
+	return nil
+}
+
+// MarshalJSON keeps closed vocabularies as JSON strings rather than their
+// private numeric implementation tags.
+func (v CompleteLogOutcome) MarshalJSON() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return esc(nil, word), nil
+}
+
+// UnmarshalJSON accepts only an exact JSON string member. Numbers, null and
+// unknown strings are refused by the same codec rules as generated records.
+func (v *CompleteLogOutcome) UnmarshalJSON(data []byte) error {
+	r := reader{buf: data}
+	r.ws()
+	word, err := r.str()
+	if err != nil {
+		return err
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		return r.refuse("trailing_bytes")
+	}
+	parsed, ok := ParseCompleteLogOutcome(word)
+	if !ok {
+		return r.refuse("bad_enum")
+	}
+	*v = parsed
+	return nil
+}
+
+// CompleteLogOutcomeValues returns every member of CompleteLogOutcome in declaration order, in a new slice.
+func CompleteLogOutcomeValues() []CompleteLogOutcome {
+	return []CompleteLogOutcome{CompleteLogOutcomePage, CompleteLogOutcomeGap, CompleteLogOutcomeUnavailable, CompleteLogOutcomeInvalid, CompleteLogOutcomeRecordTooLarge, CompleteLogOutcomeCorrupt, CompleteLogOutcomeUnsupported, CompleteLogOutcomeForbidden, CompleteLogOutcomeNotPermitted, CompleteLogOutcomeOSAuthorizationRequired, CompleteLogOutcomeOSAuthorizationPending, CompleteLogOutcomeIncomplete}
+}
+
+// IsKnown reports whether v is a declared member of CompleteLogOutcome.
+func (v CompleteLogOutcome) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of CompleteLogOutcome.
+func (v CompleteLogOutcome) Known() bool {
+	_, ok := v.WireName()
+	return ok
+}
+
 // SourceAvailability is a closed vocabulary. Its numeric values are private implementation
 // tags; String and ParseSourceAvailability preserve the exact wire words.
 type SourceAvailability uint32
@@ -951,6 +1164,418 @@ func (v SourceCatalogOutcome) Known() bool {
 	return ok
 }
 
+// ViewTier is an open vocabulary: a reader keeps a word it has never heard, so
+// a value may be none of the constants below. ViewTier(word) and string(v)
+// convert between the raw word and the vocabulary.
+type ViewTier string
+
+const (
+	ViewTierMemory ViewTier = "memory"
+	ViewTierDisk   ViewTier = "disk"
+	ViewTierNative ViewTier = "native"
+)
+
+// ViewTierValues returns every member of ViewTier in declaration order, in a new slice.
+func ViewTierValues() []ViewTier {
+	return []ViewTier{ViewTierMemory, ViewTierDisk, ViewTierNative}
+}
+
+// IsKnown reports whether v is a declared member of ViewTier.
+func (v ViewTier) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of ViewTier.
+func (v ViewTier) Known() bool {
+	switch v {
+	case ViewTierMemory, ViewTierDisk, ViewTierNative:
+		return true
+	}
+	return false
+}
+
+// PackageOutcome is a closed vocabulary. Its numeric values are private implementation
+// tags; String and ParsePackageOutcome preserve the exact wire words.
+type PackageOutcome uint32
+
+const (
+	PackageOutcomeAccepted    PackageOutcome = 1
+	PackageOutcomeInvalid     PackageOutcome = 2
+	PackageOutcomeBusy        PackageOutcome = 3
+	PackageOutcomeUnavailable PackageOutcome = 4
+	PackageOutcomeForbidden   PackageOutcome = 5
+)
+
+// String returns v's exact wire word, or the empty string for an invalid value.
+func (v PackageOutcome) String() string {
+	word, _ := v.WireName()
+	return word
+}
+
+// WireName returns v's exact wire word and whether v names a member.
+func (v PackageOutcome) WireName() (string, bool) {
+	switch v {
+	case PackageOutcomeAccepted:
+		return "accepted", true
+	case PackageOutcomeInvalid:
+		return "invalid", true
+	case PackageOutcomeBusy:
+		return "busy", true
+	case PackageOutcomeUnavailable:
+		return "unavailable", true
+	case PackageOutcomeForbidden:
+		return "forbidden", true
+	}
+	return "", false
+}
+
+// ParsePackageOutcome returns the member named by an exact wire word.
+func ParsePackageOutcome(word string) (PackageOutcome, bool) {
+	switch word {
+	case "accepted":
+		return PackageOutcomeAccepted, true
+	case "invalid":
+		return PackageOutcomeInvalid, true
+	case "busy":
+		return PackageOutcomeBusy, true
+	case "unavailable":
+		return PackageOutcomeUnavailable, true
+	case "forbidden":
+		return PackageOutcomeForbidden, true
+	}
+	return PackageOutcome(0), false
+}
+
+// MarshalText preserves the member's exact wire word for standard text users,
+// including JSON object keys. Invalid and zero values are refused.
+func (v PackageOutcome) MarshalText() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return []byte(word), nil
+}
+
+// UnmarshalText accepts an exact wire word and refuses unknown text.
+func (v *PackageOutcome) UnmarshalText(text []byte) error {
+	word, ok := ParsePackageOutcome(string(text))
+	if !ok {
+		return &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	*v = word
+	return nil
+}
+
+// MarshalJSON keeps closed vocabularies as JSON strings rather than their
+// private numeric implementation tags.
+func (v PackageOutcome) MarshalJSON() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return esc(nil, word), nil
+}
+
+// UnmarshalJSON accepts only an exact JSON string member. Numbers, null and
+// unknown strings are refused by the same codec rules as generated records.
+func (v *PackageOutcome) UnmarshalJSON(data []byte) error {
+	r := reader{buf: data}
+	r.ws()
+	word, err := r.str()
+	if err != nil {
+		return err
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		return r.refuse("trailing_bytes")
+	}
+	parsed, ok := ParsePackageOutcome(word)
+	if !ok {
+		return r.refuse("bad_enum")
+	}
+	*v = parsed
+	return nil
+}
+
+// PackageOutcomeValues returns every member of PackageOutcome in declaration order, in a new slice.
+func PackageOutcomeValues() []PackageOutcome {
+	return []PackageOutcome{PackageOutcomeAccepted, PackageOutcomeInvalid, PackageOutcomeBusy, PackageOutcomeUnavailable, PackageOutcomeForbidden}
+}
+
+// IsKnown reports whether v is a declared member of PackageOutcome.
+func (v PackageOutcome) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of PackageOutcome.
+func (v PackageOutcome) Known() bool {
+	_, ok := v.WireName()
+	return ok
+}
+
+// PackageReadOutcome is a closed vocabulary. Its numeric values are private implementation
+// tags; String and ParsePackageReadOutcome preserve the exact wire words.
+type PackageReadOutcome uint32
+
+const (
+	PackageReadOutcomeData        PackageReadOutcome = 1
+	PackageReadOutcomePreparing   PackageReadOutcome = 2
+	PackageReadOutcomeFailed      PackageReadOutcome = 3
+	PackageReadOutcomeUnknown     PackageReadOutcome = 4
+	PackageReadOutcomeInvalid     PackageReadOutcome = 5
+	PackageReadOutcomeUnavailable PackageReadOutcome = 6
+	PackageReadOutcomeForbidden   PackageReadOutcome = 7
+)
+
+// String returns v's exact wire word, or the empty string for an invalid value.
+func (v PackageReadOutcome) String() string {
+	word, _ := v.WireName()
+	return word
+}
+
+// WireName returns v's exact wire word and whether v names a member.
+func (v PackageReadOutcome) WireName() (string, bool) {
+	switch v {
+	case PackageReadOutcomeData:
+		return "data", true
+	case PackageReadOutcomePreparing:
+		return "preparing", true
+	case PackageReadOutcomeFailed:
+		return "failed", true
+	case PackageReadOutcomeUnknown:
+		return "unknown", true
+	case PackageReadOutcomeInvalid:
+		return "invalid", true
+	case PackageReadOutcomeUnavailable:
+		return "unavailable", true
+	case PackageReadOutcomeForbidden:
+		return "forbidden", true
+	}
+	return "", false
+}
+
+// ParsePackageReadOutcome returns the member named by an exact wire word.
+func ParsePackageReadOutcome(word string) (PackageReadOutcome, bool) {
+	switch word {
+	case "data":
+		return PackageReadOutcomeData, true
+	case "preparing":
+		return PackageReadOutcomePreparing, true
+	case "failed":
+		return PackageReadOutcomeFailed, true
+	case "unknown":
+		return PackageReadOutcomeUnknown, true
+	case "invalid":
+		return PackageReadOutcomeInvalid, true
+	case "unavailable":
+		return PackageReadOutcomeUnavailable, true
+	case "forbidden":
+		return PackageReadOutcomeForbidden, true
+	}
+	return PackageReadOutcome(0), false
+}
+
+// MarshalText preserves the member's exact wire word for standard text users,
+// including JSON object keys. Invalid and zero values are refused.
+func (v PackageReadOutcome) MarshalText() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return []byte(word), nil
+}
+
+// UnmarshalText accepts an exact wire word and refuses unknown text.
+func (v *PackageReadOutcome) UnmarshalText(text []byte) error {
+	word, ok := ParsePackageReadOutcome(string(text))
+	if !ok {
+		return &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	*v = word
+	return nil
+}
+
+// MarshalJSON keeps closed vocabularies as JSON strings rather than their
+// private numeric implementation tags.
+func (v PackageReadOutcome) MarshalJSON() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return esc(nil, word), nil
+}
+
+// UnmarshalJSON accepts only an exact JSON string member. Numbers, null and
+// unknown strings are refused by the same codec rules as generated records.
+func (v *PackageReadOutcome) UnmarshalJSON(data []byte) error {
+	r := reader{buf: data}
+	r.ws()
+	word, err := r.str()
+	if err != nil {
+		return err
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		return r.refuse("trailing_bytes")
+	}
+	parsed, ok := ParsePackageReadOutcome(word)
+	if !ok {
+		return r.refuse("bad_enum")
+	}
+	*v = parsed
+	return nil
+}
+
+// PackageReadOutcomeValues returns every member of PackageReadOutcome in declaration order, in a new slice.
+func PackageReadOutcomeValues() []PackageReadOutcome {
+	return []PackageReadOutcome{PackageReadOutcomeData, PackageReadOutcomePreparing, PackageReadOutcomeFailed, PackageReadOutcomeUnknown, PackageReadOutcomeInvalid, PackageReadOutcomeUnavailable, PackageReadOutcomeForbidden}
+}
+
+// IsKnown reports whether v is a declared member of PackageReadOutcome.
+func (v PackageReadOutcome) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of PackageReadOutcome.
+func (v PackageReadOutcome) Known() bool {
+	_, ok := v.WireName()
+	return ok
+}
+
+// PackageItemState is an open vocabulary: a reader keeps a word it has never heard, so
+// a value may be none of the constants below. PackageItemState(word) and string(v)
+// convert between the raw word and the vocabulary.
+type PackageItemState string
+
+const (
+	PackageItemStateIncluded    PackageItemState = "included"
+	PackageItemStateRefused     PackageItemState = "refused"
+	PackageItemStateUnavailable PackageItemState = "unavailable"
+)
+
+// PackageItemStateValues returns every member of PackageItemState in declaration order, in a new slice.
+func PackageItemStateValues() []PackageItemState {
+	return []PackageItemState{PackageItemStateIncluded, PackageItemStateRefused, PackageItemStateUnavailable}
+}
+
+// IsKnown reports whether v is a declared member of PackageItemState.
+func (v PackageItemState) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of PackageItemState.
+func (v PackageItemState) Known() bool {
+	switch v {
+	case PackageItemStateIncluded, PackageItemStateRefused, PackageItemStateUnavailable:
+		return true
+	}
+	return false
+}
+
+// ViewOutcome is a closed vocabulary. Its numeric values are private implementation
+// tags; String and ParseViewOutcome preserve the exact wire words.
+type ViewOutcome uint32
+
+const (
+	ViewOutcomePage        ViewOutcome = 1
+	ViewOutcomeInvalid     ViewOutcome = 2
+	ViewOutcomeUnavailable ViewOutcome = 3
+	ViewOutcomeForbidden   ViewOutcome = 4
+)
+
+// String returns v's exact wire word, or the empty string for an invalid value.
+func (v ViewOutcome) String() string {
+	word, _ := v.WireName()
+	return word
+}
+
+// WireName returns v's exact wire word and whether v names a member.
+func (v ViewOutcome) WireName() (string, bool) {
+	switch v {
+	case ViewOutcomePage:
+		return "page", true
+	case ViewOutcomeInvalid:
+		return "invalid", true
+	case ViewOutcomeUnavailable:
+		return "unavailable", true
+	case ViewOutcomeForbidden:
+		return "forbidden", true
+	}
+	return "", false
+}
+
+// ParseViewOutcome returns the member named by an exact wire word.
+func ParseViewOutcome(word string) (ViewOutcome, bool) {
+	switch word {
+	case "page":
+		return ViewOutcomePage, true
+	case "invalid":
+		return ViewOutcomeInvalid, true
+	case "unavailable":
+		return ViewOutcomeUnavailable, true
+	case "forbidden":
+		return ViewOutcomeForbidden, true
+	}
+	return ViewOutcome(0), false
+}
+
+// MarshalText preserves the member's exact wire word for standard text users,
+// including JSON object keys. Invalid and zero values are refused.
+func (v ViewOutcome) MarshalText() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return []byte(word), nil
+}
+
+// UnmarshalText accepts an exact wire word and refuses unknown text.
+func (v *ViewOutcome) UnmarshalText(text []byte) error {
+	word, ok := ParseViewOutcome(string(text))
+	if !ok {
+		return &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	*v = word
+	return nil
+}
+
+// MarshalJSON keeps closed vocabularies as JSON strings rather than their
+// private numeric implementation tags.
+func (v ViewOutcome) MarshalJSON() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return esc(nil, word), nil
+}
+
+// UnmarshalJSON accepts only an exact JSON string member. Numbers, null and
+// unknown strings are refused by the same codec rules as generated records.
+func (v *ViewOutcome) UnmarshalJSON(data []byte) error {
+	r := reader{buf: data}
+	r.ws()
+	word, err := r.str()
+	if err != nil {
+		return err
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		return r.refuse("trailing_bytes")
+	}
+	parsed, ok := ParseViewOutcome(word)
+	if !ok {
+		return r.refuse("bad_enum")
+	}
+	*v = parsed
+	return nil
+}
+
+// ViewOutcomeValues returns every member of ViewOutcome in declaration order, in a new slice.
+func ViewOutcomeValues() []ViewOutcome {
+	return []ViewOutcome{ViewOutcomePage, ViewOutcomeInvalid, ViewOutcomeUnavailable, ViewOutcomeForbidden}
+}
+
+// IsKnown reports whether v is a declared member of ViewOutcome.
+func (v ViewOutcome) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of ViewOutcome.
+func (v ViewOutcome) Known() bool {
+	_, ok := v.WireName()
+	return ok
+}
+
 // ServiceErrorCode is an open vocabulary: a reader keeps a word it has never heard, so
 // a value may be none of the constants below. ServiceErrorCode(word) and string(v)
 // convert between the raw word and the vocabulary.
@@ -963,6 +1588,7 @@ const (
 	ServiceErrorCodeUnknownService    ServiceErrorCode = "unknown_service"
 	ServiceErrorCodeUnknownMethod     ServiceErrorCode = "unknown_method"
 	ServiceErrorCodeWrongMode         ServiceErrorCode = "wrong_mode"
+	ServiceErrorCodeInternal          ServiceErrorCode = "internal"
 	ServiceErrorCodeCallerUnavailable ServiceErrorCode = "caller_unavailable"
 	ServiceErrorCodeIdentityRequired  ServiceErrorCode = "identity_required"
 	ServiceErrorCodeWrongUser         ServiceErrorCode = "wrong_user"
@@ -972,7 +1598,7 @@ const (
 
 // ServiceErrorCodeValues returns every member of ServiceErrorCode in declaration order, in a new slice.
 func ServiceErrorCodeValues() []ServiceErrorCode {
-	return []ServiceErrorCode{ServiceErrorCodeHandlerError, ServiceErrorCodeInvalidResult, ServiceErrorCodeUnknownVersion, ServiceErrorCodeUnknownService, ServiceErrorCodeUnknownMethod, ServiceErrorCodeWrongMode, ServiceErrorCodeCallerUnavailable, ServiceErrorCodeIdentityRequired, ServiceErrorCodeWrongUser, ServiceErrorCodePolicyUnavailable, ServiceErrorCodeForbidden}
+	return []ServiceErrorCode{ServiceErrorCodeHandlerError, ServiceErrorCodeInvalidResult, ServiceErrorCodeUnknownVersion, ServiceErrorCodeUnknownService, ServiceErrorCodeUnknownMethod, ServiceErrorCodeWrongMode, ServiceErrorCodeInternal, ServiceErrorCodeCallerUnavailable, ServiceErrorCodeIdentityRequired, ServiceErrorCodeWrongUser, ServiceErrorCodePolicyUnavailable, ServiceErrorCodeForbidden}
 }
 
 // IsKnown reports whether v is a declared member of ServiceErrorCode.
@@ -981,7 +1607,7 @@ func (v ServiceErrorCode) IsKnown() bool { return v.Known() }
 // Known reports whether v is a member of ServiceErrorCode.
 func (v ServiceErrorCode) Known() bool {
 	switch v {
-	case ServiceErrorCodeHandlerError, ServiceErrorCodeInvalidResult, ServiceErrorCodeUnknownVersion, ServiceErrorCodeUnknownService, ServiceErrorCodeUnknownMethod, ServiceErrorCodeWrongMode, ServiceErrorCodeCallerUnavailable, ServiceErrorCodeIdentityRequired, ServiceErrorCodeWrongUser, ServiceErrorCodePolicyUnavailable, ServiceErrorCodeForbidden:
+	case ServiceErrorCodeHandlerError, ServiceErrorCodeInvalidResult, ServiceErrorCodeUnknownVersion, ServiceErrorCodeUnknownService, ServiceErrorCodeUnknownMethod, ServiceErrorCodeWrongMode, ServiceErrorCodeInternal, ServiceErrorCodeCallerUnavailable, ServiceErrorCodeIdentityRequired, ServiceErrorCodeWrongUser, ServiceErrorCodePolicyUnavailable, ServiceErrorCodeForbidden:
 		return true
 	}
 	return false
@@ -1576,15 +2202,53 @@ const DefaultMaxBackoffMs int32 = 5000
 
 const DefaultWriteTimeoutMs int32 = 5000
 
+const DefaultCloseTimeoutMs int32 = 5000
+
+const MaxMessageBytes int32 = 16384
+
+const NativeRecheckIntervalMs int32 = 30000
+
+const HistoryMaxRecords int64 = 256
+
+const HistoryMaxBytes int64 = 65536
+
+const HistoryMemoryMaxBytes int64 = 1048576
+
+const HistoryMaxWaitMs int64 = 30000
+
 const WriterBackoffJitterPercent int32 = 20
 
 const WriterGapMessage = "records dropped while the sink was unreachable"
+
+const LevelDebug int64 = -4
+
+const LevelInfo int64 = 0
+
+const LevelWarn int64 = 4
+
+const LevelError int64 = 8
+
+const CrashLevel int64 = 12
+
+const CrashFlushTimeoutMs int32 = 2000
+
+const CrashReportTimeoutMs int32 = 2000
 
 var HistoryErrorCodes = []string{"caller_unavailable", "identity_required", "wrong_user", "policy_unavailable", "forbidden"}
 
 var HistoryCursorWords = []string{"end"}
 
 var HistoryIdentityErrorCodes = []string{"caller_unavailable", "identity_required", "wrong_user"}
+
+const PackageFormat = "oa-debug-package"
+
+const PackageFormatVersion int64 = 1
+
+const PackageChunkBytes int64 = 65536
+
+const PackageWindowMs int64 = 604800000
+
+const PackageKeptMs int64 = 3600000
 
 // One hop of the provenance chain. program is the name a party gives itself and
 // appears on the writer's self claim. exe is the executable path the attesting
@@ -1615,6 +2279,22 @@ type Record struct {
 	Identity []Attestation
 	Job      string
 	Attrs    map[string]string
+}
+
+// One crash as the crashing process's language reported it. kind is panic,
+// exception or fatal, an open vocabulary. stack is the language's own stack
+// text, value the panic value or the exception's type and message, thread the
+// crashing thread's name, and program the name the process gives itself, a
+// claim. The hook cuts each text to its bound on a character boundary. time is
+// when the crash happened, as the reporting process knows it; absent means at
+// the report.
+type Crash struct {
+	Kind    CrashKind
+	Stack   string
+	Value   string
+	Thread  string
+	Program string
+	Time    string
 }
 
 // A bounded page in provider append order. next is an opaque continuation bound
@@ -1677,6 +2357,34 @@ type ApplicationLogPage struct {
 	AtEnd   bool
 }
 
+// A bounded one-program page. An incomplete result means a captured identity's
+// verdict would withhold a selected record in the scanned range. Refusals
+// preserve the supplied cursor, return no records and set at_end false.
+type CompleteLogPage struct {
+	Outcome CompleteLogOutcome
+	Records []Record
+	Next    string
+	AtEnd   bool
+}
+
+// A bounded page of the runtime's memory rings (ruling A3, 2026-11-22). Records
+// come oldest first in the order the runtime admitted them. missed is true when
+// records of an application the caller may read left memory after the supplied
+// cursor and before they could be read; the page continues from the oldest
+// record still held. Empty advancing non-end pages report finite scan progress.
+// Refusals preserve the supplied cursor, contain no records and set at_end and
+// missed false. Cursors bind caller, selection, captured target, memory
+// instance and position; a runtime restart returns gap, which requires explicit
+// restart. This page stays closed within reader@2; trace queries return their
+// own struct.
+type ApplicationMemoryPage struct {
+	Outcome HistoryPageOutcome
+	Records []Record
+	Next    string
+	AtEnd   bool
+	Missed  bool
+}
+
 // A fixed source identifier and current access status. available means the
 // native API can be queried under the granted scope; it does not promise
 // complete capture. limitations states known platform constraints. An empty
@@ -1722,6 +2430,130 @@ type SourcePage struct {
 	Records []SourceRecord
 	Next    string
 	AtEnd   bool
+}
+
+// source is oa for an OA record and the fixed source id for a native one.
+// record is the record as the reader may see it. producer holds a native row's
+// untrusted claims. tier says where the row was read: the memory rings,
+// retained history or a native source. program is the program the runtime
+// attributed an OA record to, compared by file identity; empty on a native row.
+type ViewRow struct {
+	Source   string
+	Record   Record
+	Producer *ProducerClaim
+	Tier     ViewTier
+	Program  string
+}
+
+// programs names programs whose records the package holds; all_programs instead
+// takes every program the caller may read, with programs empty. since and until
+// bound the window, at most package_window_ms. sources names fixed native
+// source ids. private_values asks for values under keys ending .private, which
+// only the person's own log viewer receives for another program.
+type PackageRequest struct {
+	Programs      []string
+	AllPrograms   bool
+	Since         string
+	Until         string
+	Sources       []string
+	PrivateValues bool
+}
+
+// accepted carries the id that Read takes; every other outcome carries none.
+// busy: the caller already has as many packages as it may; unavailable: the
+// service cannot prepare one now; forbidden: the caller may prepare no package
+// at all, as a boxed program. A caller whose every requested item is refused
+// still gets accepted, and its manifest lists the refusals.
+type PackagePreparation struct {
+	Outcome PackageOutcome
+	ID      string
+}
+
+// data carries bytes from offset, at most package_chunk_bytes, and eof is true
+// when offset plus their length is total. preparing: the package was still
+// being built when the wait ended, total is zero. failed: preparation ended
+// without a package, which no retry fixes. unknown: no package of this id
+// exists for this caller, including one deleted after package_kept_ms and
+// another caller's. invalid: offset is negative or past total, or wait_ms is
+// out of range. unavailable: the package file could not be read now; a retry
+// may succeed.
+type PackageChunk struct {
+	Outcome PackageReadOutcome
+	Offset  int64
+	Total   int64
+	Data    []byte
+	EOF     bool
+}
+
+// One requested program or native source: included with count records, refused
+// under rights with no content, or unavailable.
+type PackageItem struct {
+	Name  string
+	State PackageItemState
+	Count int64
+}
+
+type PackageCount struct {
+	Kind  string
+	Count int64
+}
+
+type PackageMember struct {
+	Name   string
+	Size   int64
+	SHA256 string
+}
+
+// manifest.json of a debug package. counts are records by kind: records,
+// crashes, context, native. gaps name what the package could not hold.
+// redactions count replaced values by kind: secret, private, home. members hold
+// the SHA-256 of every other member.
+type PackageManifest struct {
+	Format         string
+	Version        int64
+	Since          string
+	Until          string
+	Prepared       string
+	RuntimeVersion string
+	OS             string
+	Programs       []PackageItem
+	Sources        []PackageItem
+	Counts         []PackageCount
+	Gaps           []string
+	Redactions     []PackageCount
+	Members        []PackageMember
+}
+
+// programs names programs; empty selects every program the reader may read.
+// sources names fixed native source ids. include_oa includes OA records;
+// include_oa false with no sources is invalid. min_level keeps records at or
+// above it. text keeps rows whose message or an attribute value contains it,
+// ignoring case, matched on the values the reader receives. since and until
+// bound the window; an absent until is now.
+type ViewSelection struct {
+	Programs  []string
+	Sources   []string
+	IncludeOA bool
+	MinLevel  *int64
+	Text      string
+	Since     string
+	Until     string
+}
+
+// rows come newest first from Read and oldest first from Observe. next
+// continues Read toward older rows; Observe leaves it empty. follow is the
+// Observe cursor at the end as of this call. at_end false with fewer rows than
+// asked means the service stopped at the caller's deadline. gaps names sources
+// that may have lost or repeated rows since the cursor. refused names the
+// programs and sources the selection named and the reader may not read.
+type ViewPage struct {
+	Outcome ViewOutcome
+	Rows    []ViewRow
+	Next    string
+	Follow  string
+	AtEnd   bool
+	Gaps    []string
+	Refused []string
 }
 
 // The one refusal record every OA service carries beside a refusing outcome
@@ -1803,6 +2635,10 @@ type oaSinkWriteArguments struct {
 	Record Record
 }
 
+type oaCrashReporterReportArguments struct {
+	Crash Crash
+}
+
 type oaHistoryReaderUsageArguments struct {
 }
 
@@ -1826,11 +2662,35 @@ type oaApplicationHistoryReaderReadArguments struct {
 	MaxBytes   int64
 }
 
+type oaApplicationHistoryReaderReadCompleteArguments struct {
+	Target     ApplicationLogTarget
+	Cursor     string
+	MaxRecords int64
+	MaxBytes   int64
+}
+
 type oaApplicationHistoryReaderReadAboutCallerArguments struct {
 	Since      string
 	Cursor     string
 	MaxRecords int64
 	MaxBytes   int64
+}
+
+type oaApplicationHistoryReaderObserveAboutCallerArguments struct {
+	Since      string
+	Cursor     string
+	MaxRecords int64
+	MaxBytes   int64
+	WaitMs     int64
+}
+
+type oaApplicationHistoryReaderReadMemoryArguments struct {
+	Target     ApplicationLogTarget
+	Cursor     string
+	MaxRecords int64
+	MaxBytes   int64
+	MemoryOnly bool
+	WaitMs     int64
 }
 
 type oaApplicationHistoryObserverObserveArguments struct {
@@ -1855,11 +2715,40 @@ type oaSourceReaderStartAtEndArguments struct {
 	SourceID string
 }
 
+type oaSourceReaderFollowSourceArguments struct {
+	Cursor string
+	WaitMs int64
+}
+
+type oaPackagerPrepareArguments struct {
+	Request PackageRequest
+}
+
+type oaPackagerReadArguments struct {
+	ID     string
+	Offset int64
+	WaitMs int64
+}
+
+type oaViewReaderReadArguments struct {
+	Selection ViewSelection
+	Cursor    string
+	MaxRows   int64
+}
+
+type oaViewReaderObserveArguments struct {
+	Selection ViewSelection
+	Cursor    string
+	MaxRows   int64
+	WaitMs    int64
+}
+
 type oaServiceFrame struct {
 	Version   int32
 	Service   string
 	Method    string
 	Arguments Raw
+	TimeoutMs *int64
 }
 
 type oaServiceReply struct {
@@ -1873,6 +2762,10 @@ type oaServiceReply struct {
 type oaServiceError struct {
 	Code    string
 	Message string
+}
+
+type oaCrashReporterReportResult struct {
+	Value CrashOutcome
 }
 
 type oaHistoryReaderUsageResult struct {
@@ -1891,8 +2784,20 @@ type oaApplicationHistoryReaderReadResult struct {
 	Value ApplicationLogPage
 }
 
+type oaApplicationHistoryReaderReadCompleteResult struct {
+	Value CompleteLogPage
+}
+
 type oaApplicationHistoryReaderReadAboutCallerResult struct {
 	Value ApplicationLogPage
+}
+
+type oaApplicationHistoryReaderObserveAboutCallerResult struct {
+	Value ApplicationLogPage
+}
+
+type oaApplicationHistoryReaderReadMemoryResult struct {
+	Value ApplicationMemoryPage
 }
 
 type oaApplicationHistoryObserverObserveResult struct {
@@ -1909,6 +2814,26 @@ type oaSourceReaderReadResult struct {
 
 type oaSourceReaderStartAtEndResult struct {
 	Value SourcePage
+}
+
+type oaSourceReaderFollowSourceResult struct {
+	Value SourcePage
+}
+
+type oaPackagerPrepareResult struct {
+	Value PackagePreparation
+}
+
+type oaPackagerReadResult struct {
+	Value PackageChunk
+}
+
+type oaViewReaderReadResult struct {
+	Value ViewPage
+}
+
+type oaViewReaderObserveResult struct {
+	Value ViewPage
 }
 
 func encAttestation(out []byte, v *Attestation, depth int) []byte {
@@ -2056,6 +2981,68 @@ func encRecord(out []byte, v *Record, depth int) []byte {
 		out = esc(out, "attrs")
 		out = append(out, ':', ' ')
 		out = strmap(out, v.Attrs, depth+1)
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encCrash(out []byte, v *Crash, depth int) []byte {
+	if n := len(v.Stack); n > 262144 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Value); n > 16384 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Thread); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Program); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "kind")
+	out = append(out, ':', ' ')
+	out = esc(out, string(v.Kind))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "stack")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Stack)
+	if v.Value != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "value")
+		out = append(out, ':', ' ')
+		out = esc(out, v.Value)
+	}
+	if v.Thread != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "thread")
+		out = append(out, ':', ' ')
+		out = esc(out, v.Thread)
+	}
+	if v.Program != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "program")
+		out = append(out, ':', ' ')
+		out = esc(out, v.Program)
+	}
+	if v.Time != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "time")
+		out = append(out, ':', ' ')
+		out = esc(out, writeTimestamp(v.Time))
 	}
 	out = append(out, '\n')
 	out = pad(out, depth)
@@ -2242,6 +3229,102 @@ func encApplicationLogPage(out []byte, v *ApplicationLogPage, depth int) []byte 
 	out = esc(out, "at_end")
 	out = append(out, ':', ' ')
 	if v.AtEnd {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encCompleteLogPage(out []byte, v *CompleteLogPage, depth int) []byte {
+	if n := len(v.Records); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Next); n > 131072 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if !(v.Outcome).Known() {
+		panic(&Refusal{Word: "bad_enum", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "outcome")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Outcome.String())
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "records")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Records, depth+1, encRecord)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "next")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Next)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "at_end")
+	out = append(out, ':', ' ')
+	if v.AtEnd {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encApplicationMemoryPage(out []byte, v *ApplicationMemoryPage, depth int) []byte {
+	if n := len(v.Records); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Next); n > 131072 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if !(v.Outcome).Known() {
+		panic(&Refusal{Word: "bad_enum", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "outcome")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Outcome.String())
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "records")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Records, depth+1, encRecord)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "next")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Next)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "at_end")
+	out = append(out, ':', ' ')
+	if v.AtEnd {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "missed")
+	out = append(out, ':', ' ')
+	if v.Missed {
 		out = append(out, 't', 'r', 'u', 'e')
 	} else {
 		out = append(out, 'f', 'a', 'l', 's', 'e')
@@ -2441,6 +3524,541 @@ func encSourcePage(out []byte, v *SourcePage, depth int) []byte {
 	} else {
 		out = append(out, 'f', 'a', 'l', 's', 'e')
 	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encViewRow(out []byte, v *ViewRow, depth int) []byte {
+	if n := len(v.Source); n < 1 || n > 128 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Program); n > 1024 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "source")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Source)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "record")
+	out = append(out, ':', ' ')
+	out = encRecord(out, &v.Record, depth+1)
+	if v.Producer != nil {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "producer")
+		out = append(out, ':', ' ')
+		out = encProducerClaim(out, v.Producer, depth+1)
+	}
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "tier")
+	out = append(out, ':', ' ')
+	out = esc(out, string(v.Tier))
+	if v.Program != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "program")
+		out = append(out, ':', ' ')
+		out = esc(out, v.Program)
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encPackageRequest(out []byte, v *PackageRequest, depth int) []byte {
+	if n := len(v.Programs); n > 32 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	for _, oaElement := range v.Programs {
+		if n := len(oaElement); n < 1 || n > 4096 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
+	if n := len(v.Sources); n > 8 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	for _, oaElement := range v.Sources {
+		if n := len(oaElement); n < 1 || n > 512 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "programs")
+	out = append(out, ':', ' ')
+	out = strs(out, v.Programs, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "all_programs")
+	out = append(out, ':', ' ')
+	if v.AllPrograms {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "since")
+	out = append(out, ':', ' ')
+	out = esc(out, writeTimestamp(v.Since))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "until")
+	out = append(out, ':', ' ')
+	out = esc(out, writeTimestamp(v.Until))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "sources")
+	out = append(out, ':', ' ')
+	out = strs(out, v.Sources, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "private_values")
+	out = append(out, ':', ' ')
+	if v.PrivateValues {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encPackagePreparation(out []byte, v *PackagePreparation, depth int) []byte {
+	if n := len(v.ID); n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if !(v.Outcome).Known() {
+		panic(&Refusal{Word: "bad_enum", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "outcome")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Outcome.String())
+	if v.ID != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "id")
+		out = append(out, ':', ' ')
+		out = esc(out, v.ID)
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encPackageChunk(out []byte, v *PackageChunk, depth int) []byte {
+	if n := len(v.Data); n > 65536 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if !(v.Outcome).Known() {
+		panic(&Refusal{Word: "bad_enum", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "outcome")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Outcome.String())
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "offset")
+	out = append(out, ':', ' ')
+	out = num(out, v.Offset)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "total")
+	out = append(out, ':', ' ')
+	out = num(out, v.Total)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "data")
+	out = append(out, ':', ' ')
+	out = esc(out, encodeBinary(v.Data))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "eof")
+	out = append(out, ':', ' ')
+	if v.EOF {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encPackageItem(out []byte, v *PackageItem, depth int) []byte {
+	if n := len(v.Name); n < 1 || n > 4096 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "name")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Name)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "state")
+	out = append(out, ':', ' ')
+	out = esc(out, string(v.State))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "count")
+	out = append(out, ':', ' ')
+	out = num(out, v.Count)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encPackageCount(out []byte, v *PackageCount, depth int) []byte {
+	if n := len(v.Kind); n < 1 || n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "kind")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Kind)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "count")
+	out = append(out, ':', ' ')
+	out = num(out, v.Count)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encPackageMember(out []byte, v *PackageMember, depth int) []byte {
+	if n := len(v.Name); n < 1 || n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.SHA256); n < 64 || n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "name")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Name)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "size")
+	out = append(out, ':', ' ')
+	out = num(out, v.Size)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "sha256")
+	out = append(out, ':', ' ')
+	out = esc(out, v.SHA256)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encPackageManifest(out []byte, v *PackageManifest, depth int) []byte {
+	if n := len(v.Format); n < 1 || n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.RuntimeVersion); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.OS); n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Programs); n > 128 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Sources); n > 8 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Counts); n > 16 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Gaps); n > 32 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	for _, oaElement := range v.Gaps {
+		if n := len(oaElement); n < 1 || n > 512 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
+	if n := len(v.Redactions); n > 16 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Members); n > 258 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "format")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Format)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "version")
+	out = append(out, ':', ' ')
+	out = num(out, v.Version)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "since")
+	out = append(out, ':', ' ')
+	out = esc(out, writeTimestamp(v.Since))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "until")
+	out = append(out, ':', ' ')
+	out = esc(out, writeTimestamp(v.Until))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "prepared")
+	out = append(out, ':', ' ')
+	out = esc(out, writeTimestamp(v.Prepared))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "runtime_version")
+	out = append(out, ':', ' ')
+	out = esc(out, v.RuntimeVersion)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "os")
+	out = append(out, ':', ' ')
+	out = esc(out, v.OS)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "programs")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Programs, depth+1, encPackageItem)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "sources")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Sources, depth+1, encPackageItem)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "counts")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Counts, depth+1, encPackageCount)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "gaps")
+	out = append(out, ':', ' ')
+	out = strs(out, v.Gaps, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "redactions")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Redactions, depth+1, encPackageCount)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "members")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Members, depth+1, encPackageMember)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encViewSelection(out []byte, v *ViewSelection, depth int) []byte {
+	if n := len(v.Programs); n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	for _, oaElement := range v.Programs {
+		if n := len(oaElement); n < 1 || n > 1024 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
+	if n := len(v.Sources); n > 8 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	for _, oaElement := range v.Sources {
+		if n := len(oaElement); n < 1 || n > 512 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
+	if n := len(v.Text); n != 0 && (n < 1 || n > 256) {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "programs")
+	out = append(out, ':', ' ')
+	out = strs(out, v.Programs, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "sources")
+	out = append(out, ':', ' ')
+	out = strs(out, v.Sources, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "include_oa")
+	out = append(out, ':', ' ')
+	if v.IncludeOA {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	if v.MinLevel != nil {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "min_level")
+		out = append(out, ':', ' ')
+		out = num(out, *v.MinLevel)
+	}
+	if v.Text != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "text")
+		out = append(out, ':', ' ')
+		out = esc(out, v.Text)
+	}
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "since")
+	out = append(out, ':', ' ')
+	out = esc(out, writeTimestamp(v.Since))
+	if v.Until != "" {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "until")
+		out = append(out, ':', ' ')
+		out = esc(out, writeTimestamp(v.Until))
+	}
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encViewPage(out []byte, v *ViewPage, depth int) []byte {
+	if n := len(v.Rows); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Next); n > 32768 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Follow); n > 32768 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Gaps); n > 16 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	for _, oaElement := range v.Gaps {
+		if n := len(oaElement); n < 1 || n > 512 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
+	if n := len(v.Refused); n > 72 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	for _, oaElement := range v.Refused {
+		if n := len(oaElement); n < 1 || n > 1024 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
+	if !(v.Outcome).Known() {
+		panic(&Refusal{Word: "bad_enum", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "outcome")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Outcome.String())
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "rows")
+	out = append(out, ':', ' ')
+	out = encList(out, v.Rows, depth+1, encViewRow)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "next")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Next)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "follow")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Follow)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "at_end")
+	out = append(out, ':', ' ')
+	if v.AtEnd {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "gaps")
+	out = append(out, ':', ' ')
+	out = strs(out, v.Gaps, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "refused")
+	out = append(out, ':', ' ')
+	out = strs(out, v.Refused, depth+1)
 	out = append(out, '\n')
 	out = pad(out, depth)
 	return append(out, '}')
@@ -2808,6 +4426,18 @@ func encOASinkWriteArguments(out []byte, v *oaSinkWriteArguments, depth int) []b
 	return append(out, '}')
 }
 
+func encOACrashReporterReportArguments(out []byte, v *oaCrashReporterReportArguments, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "crash")
+	out = append(out, ':', ' ')
+	out = encCrash(out, &v.Crash, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encOAHistoryReaderUsageArguments(out []byte, v *oaHistoryReaderUsageArguments, depth int) []byte {
 	out = append(out, '{')
 	return append(out, '}')
@@ -2897,6 +4527,39 @@ func encOAApplicationHistoryReaderReadArguments(out []byte, v *oaApplicationHist
 	return append(out, '}')
 }
 
+func encOAApplicationHistoryReaderReadCompleteArguments(out []byte, v *oaApplicationHistoryReaderReadCompleteArguments, depth int) []byte {
+	if n := len(v.Cursor); n > 131072 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "target")
+	out = append(out, ':', ' ')
+	out = encApplicationLogTarget(out, &v.Target, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "cursor")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Cursor)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_records")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxRecords)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_bytes")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxBytes)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encOAApplicationHistoryReaderReadAboutCallerArguments(out []byte, v *oaApplicationHistoryReaderReadAboutCallerArguments, depth int) []byte {
 	if n := len(v.Cursor); n > 131072 {
 		panic(&Refusal{Word: "bad_value", Offset: 0})
@@ -2925,6 +4588,97 @@ func encOAApplicationHistoryReaderReadAboutCallerArguments(out []byte, v *oaAppl
 	out = esc(out, "max_bytes")
 	out = append(out, ':', ' ')
 	out = num(out, v.MaxBytes)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAApplicationHistoryReaderObserveAboutCallerArguments(out []byte, v *oaApplicationHistoryReaderObserveAboutCallerArguments, depth int) []byte {
+	if n := len(v.Cursor); n > 131072 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "since")
+	out = append(out, ':', ' ')
+	out = esc(out, writeTimestamp(v.Since))
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "cursor")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Cursor)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_records")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxRecords)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_bytes")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxBytes)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "wait_ms")
+	out = append(out, ':', ' ')
+	out = num(out, v.WaitMs)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAApplicationHistoryReaderReadMemoryArguments(out []byte, v *oaApplicationHistoryReaderReadMemoryArguments, depth int) []byte {
+	if n := len(v.Cursor); n > 131072 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "target")
+	out = append(out, ':', ' ')
+	out = encApplicationLogTarget(out, &v.Target, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "cursor")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Cursor)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_records")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxRecords)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_bytes")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxBytes)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "memory_only")
+	out = append(out, ':', ' ')
+	if v.MemoryOnly {
+		out = append(out, 't', 'r', 'u', 'e')
+	} else {
+		out = append(out, 'f', 'a', 'l', 's', 'e')
+	}
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "wait_ms")
+	out = append(out, ':', ' ')
+	out = num(out, v.WaitMs)
 	out = append(out, '\n')
 	out = pad(out, depth)
 	return append(out, '}')
@@ -3013,6 +4767,141 @@ func encOASourceReaderStartAtEndArguments(out []byte, v *oaSourceReaderStartAtEn
 	return append(out, '}')
 }
 
+func encOASourceReaderFollowSourceArguments(out []byte, v *oaSourceReaderFollowSourceArguments, depth int) []byte {
+	if n := len(v.Cursor); n < 1 || n > 4096 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "cursor")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Cursor)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "wait_ms")
+	out = append(out, ':', ' ')
+	out = num(out, v.WaitMs)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAPackagerPrepareArguments(out []byte, v *oaPackagerPrepareArguments, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "request")
+	out = append(out, ':', ' ')
+	out = encPackageRequest(out, &v.Request, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAPackagerReadArguments(out []byte, v *oaPackagerReadArguments, depth int) []byte {
+	if n := len(v.ID); n < 1 || n > 64 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "id")
+	out = append(out, ':', ' ')
+	out = esc(out, v.ID)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "offset")
+	out = append(out, ':', ' ')
+	out = num(out, v.Offset)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "wait_ms")
+	out = append(out, ':', ' ')
+	out = num(out, v.WaitMs)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAViewReaderReadArguments(out []byte, v *oaViewReaderReadArguments, depth int) []byte {
+	if n := len(v.Cursor); n > 32768 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if v.MaxRows < 1 || v.MaxRows > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "selection")
+	out = append(out, ':', ' ')
+	out = encViewSelection(out, &v.Selection, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "cursor")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Cursor)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_rows")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxRows)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAViewReaderObserveArguments(out []byte, v *oaViewReaderObserveArguments, depth int) []byte {
+	if n := len(v.Cursor); n > 32768 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if v.MaxRows < 1 || v.MaxRows > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "selection")
+	out = append(out, ':', ' ')
+	out = encViewSelection(out, &v.Selection, depth+1)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "cursor")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Cursor)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "max_rows")
+	out = append(out, ':', ' ')
+	out = num(out, v.MaxRows)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "wait_ms")
+	out = append(out, ':', ' ')
+	out = num(out, v.WaitMs)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encOAServiceFrame(out []byte, v *oaServiceFrame, depth int) []byte {
 	out = append(out, '{')
 	out = append(out, '\n')
@@ -3038,6 +4927,14 @@ func encOAServiceFrame(out []byte, v *oaServiceFrame, depth int) []byte {
 	out = esc(out, "arguments")
 	out = append(out, ':', ' ')
 	out = append(out, v.Arguments...)
+	if v.TimeoutMs != nil {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "timeout_ms")
+		out = append(out, ':', ' ')
+		out = num(out, *v.TimeoutMs)
+	}
 	out = append(out, '\n')
 	out = pad(out, depth)
 	return append(out, '}')
@@ -3101,6 +4998,18 @@ func encOAServiceError(out []byte, v *oaServiceError, depth int) []byte {
 	return append(out, '}')
 }
 
+func encOACrashReporterReportResult(out []byte, v *oaCrashReporterReportResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = esc(out, string(v.Value))
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encOAHistoryReaderUsageResult(out []byte, v *oaHistoryReaderUsageResult, depth int) []byte {
 	out = append(out, '{')
 	out = append(out, '\n')
@@ -3149,6 +5058,18 @@ func encOAApplicationHistoryReaderReadResult(out []byte, v *oaApplicationHistory
 	return append(out, '}')
 }
 
+func encOAApplicationHistoryReaderReadCompleteResult(out []byte, v *oaApplicationHistoryReaderReadCompleteResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encCompleteLogPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encOAApplicationHistoryReaderReadAboutCallerResult(out []byte, v *oaApplicationHistoryReaderReadAboutCallerResult, depth int) []byte {
 	out = append(out, '{')
 	out = append(out, '\n')
@@ -3156,6 +5077,30 @@ func encOAApplicationHistoryReaderReadAboutCallerResult(out []byte, v *oaApplica
 	out = esc(out, "value")
 	out = append(out, ':', ' ')
 	out = encApplicationLogPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAApplicationHistoryReaderObserveAboutCallerResult(out []byte, v *oaApplicationHistoryReaderObserveAboutCallerResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encApplicationLogPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAApplicationHistoryReaderReadMemoryResult(out []byte, v *oaApplicationHistoryReaderReadMemoryResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encApplicationMemoryPage(out, &v.Value, depth+1)
 	out = append(out, '\n')
 	out = pad(out, depth)
 	return append(out, '}')
@@ -3204,6 +5149,66 @@ func encOASourceReaderStartAtEndResult(out []byte, v *oaSourceReaderStartAtEndRe
 	out = esc(out, "value")
 	out = append(out, ':', ' ')
 	out = encSourcePage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOASourceReaderFollowSourceResult(out []byte, v *oaSourceReaderFollowSourceResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encSourcePage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAPackagerPrepareResult(out []byte, v *oaPackagerPrepareResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encPackagePreparation(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAPackagerReadResult(out []byte, v *oaPackagerReadResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encPackageChunk(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAViewReaderReadResult(out []byte, v *oaViewReaderReadResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encViewPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAViewReaderObserveResult(out []byte, v *oaViewReaderObserveResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encViewPage(out, &v.Value, depth+1)
 	out = append(out, '\n')
 	out = pad(out, depth)
 	return append(out, '}')
@@ -4320,6 +6325,129 @@ func (r *reader) decodeRecord() (*Record, error) {
 	return v, nil
 }
 
+func (r *reader) decodeCrash() (*Crash, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &Crash{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "kind":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Kind = CrashKind(x)
+			case "stack":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Stack = x
+			case "value":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = x
+			case "thread":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Thread = x
+			case "program":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Program = x
+			case "time":
+				if seen&32 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 32
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Time = x
+			default:
+				if err := r.skipValue(); err != nil {
+					return nil, err
+				}
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Stack); n > 262144 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Value); n > 16384 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Thread); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Program); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
 func (r *reader) decodePage() (*Page, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -4837,6 +6965,222 @@ func (r *reader) decodeApplicationLogPage() (*ApplicationLogPage, error) {
 	return v, nil
 }
 
+func (r *reader) decodeCompleteLogPage() (*CompleteLogPage, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &CompleteLogPage{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "outcome":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				word, ok := ParseCompleteLogOutcome(x)
+				if !ok {
+					return nil, r.refuse("bad_enum")
+				}
+				v.Outcome = word
+			case "records":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := decodeList(r, (*reader).decodeRecord)
+				if err != nil {
+					return nil, err
+				}
+				v.Records = x
+			case "next":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Next = x
+			case "at_end":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.AtEnd = x
+			default:
+				if err := r.skipValue(); err != nil {
+					return nil, err
+				}
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&15 != 15 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Records); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Next); n > 131072 {
+		return nil, r.refuse("bad_value")
+	}
+	if !(v.Outcome).Known() {
+		return nil, r.refuse("bad_enum")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeApplicationMemoryPage() (*ApplicationMemoryPage, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &ApplicationMemoryPage{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "outcome":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				word, ok := ParseHistoryPageOutcome(x)
+				if !ok {
+					return nil, r.refuse("bad_enum")
+				}
+				v.Outcome = word
+			case "records":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := decodeList(r, (*reader).decodeRecord)
+				if err != nil {
+					return nil, err
+				}
+				v.Records = x
+			case "next":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Next = x
+			case "at_end":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.AtEnd = x
+			case "missed":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.Missed = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&31 != 31 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Records); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Next); n > 131072 {
+		return nil, r.refuse("bad_value")
+	}
+	if !(v.Outcome).Known() {
+		return nil, r.refuse("bad_enum")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeSourceDescriptor() (*SourceDescriptor, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -5287,6 +7631,1173 @@ func (r *reader) decodeSourcePage() (*SourcePage, error) {
 	r.depth--
 	if seen&15 != 15 {
 		return nil, r.refuse("missing_field")
+	}
+	if !(v.Outcome).Known() {
+		return nil, r.refuse("bad_enum")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeViewRow() (*ViewRow, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &ViewRow{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "source":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Source = x
+			case "record":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.decodeRecord()
+				if err != nil {
+					return nil, err
+				}
+				v.Record = *x
+			case "producer":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.decodeProducerClaim()
+				if err != nil {
+					return nil, err
+				}
+				v.Producer = x
+			case "tier":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Tier = ViewTier(x)
+			case "program":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Program = x
+			default:
+				if err := r.skipValue(); err != nil {
+					return nil, err
+				}
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&11 != 11 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Source); n < 1 || n > 128 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Program); n > 1024 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodePackageRequest() (*PackageRequest, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &PackageRequest{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "programs":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.strList()
+				if err != nil {
+					return nil, err
+				}
+				v.Programs = x
+			case "all_programs":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.AllPrograms = x
+			case "since":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Since = x
+			case "until":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Until = x
+			case "sources":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.strList()
+				if err != nil {
+					return nil, err
+				}
+				v.Sources = x
+			case "private_values":
+				if seen&32 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 32
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.PrivateValues = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&63 != 63 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Programs); n > 32 {
+		return nil, r.refuse("bad_value")
+	}
+	for _, oaElement := range v.Programs {
+		if n := len(oaElement); n < 1 || n > 4096 {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	if n := len(v.Sources); n > 8 {
+		return nil, r.refuse("bad_value")
+	}
+	for _, oaElement := range v.Sources {
+		if n := len(oaElement); n < 1 || n > 512 {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	return v, nil
+}
+
+func (r *reader) decodePackagePreparation() (*PackagePreparation, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &PackagePreparation{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "outcome":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				word, ok := ParsePackageOutcome(x)
+				if !ok {
+					return nil, r.refuse("bad_enum")
+				}
+				v.Outcome = word
+			case "id":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.ID = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.ID); n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	if !(v.Outcome).Known() {
+		return nil, r.refuse("bad_enum")
+	}
+	return v, nil
+}
+
+func (r *reader) decodePackageChunk() (*PackageChunk, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &PackageChunk{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "outcome":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				word, ok := ParsePackageReadOutcome(x)
+				if !ok {
+					return nil, r.refuse("bad_enum")
+				}
+				v.Outcome = word
+			case "offset":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Offset = x
+			case "total":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Total = x
+			case "data":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.binary()
+				if err != nil {
+					return nil, err
+				}
+				v.Data = x
+			case "eof":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.EOF = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&31 != 31 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Data); n > 65536 {
+		return nil, r.refuse("bad_value")
+	}
+	if !(v.Outcome).Known() {
+		return nil, r.refuse("bad_enum")
+	}
+	return v, nil
+}
+
+func (r *reader) decodePackageItem() (*PackageItem, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &PackageItem{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "name":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Name = x
+			case "state":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.State = PackageItemState(x)
+			case "count":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Count = x
+			default:
+				if err := r.skipValue(); err != nil {
+					return nil, err
+				}
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&7 != 7 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Name); n < 1 || n > 4096 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodePackageCount() (*PackageCount, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &PackageCount{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "kind":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Kind = x
+			case "count":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Count = x
+			default:
+				if err := r.skipValue(); err != nil {
+					return nil, err
+				}
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Kind); n < 1 || n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodePackageMember() (*PackageMember, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &PackageMember{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "name":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Name = x
+			case "size":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Size = x
+			case "sha256":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.SHA256 = x
+			default:
+				if err := r.skipValue(); err != nil {
+					return nil, err
+				}
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&7 != 7 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Name); n < 1 || n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.SHA256); n < 64 || n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodePackageManifest() (*PackageManifest, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &PackageManifest{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "format":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Format = x
+			case "version":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Version = x
+			case "since":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Since = x
+			case "until":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Until = x
+			case "prepared":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Prepared = x
+			case "runtime_version":
+				if seen&32 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 32
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.RuntimeVersion = x
+			case "os":
+				if seen&64 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 64
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.OS = x
+			case "programs":
+				if seen&128 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 128
+				x, err := decodeList(r, (*reader).decodePackageItem)
+				if err != nil {
+					return nil, err
+				}
+				v.Programs = x
+			case "sources":
+				if seen&256 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 256
+				x, err := decodeList(r, (*reader).decodePackageItem)
+				if err != nil {
+					return nil, err
+				}
+				v.Sources = x
+			case "counts":
+				if seen&512 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 512
+				x, err := decodeList(r, (*reader).decodePackageCount)
+				if err != nil {
+					return nil, err
+				}
+				v.Counts = x
+			case "gaps":
+				if seen&1024 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1024
+				x, err := r.strList()
+				if err != nil {
+					return nil, err
+				}
+				v.Gaps = x
+			case "redactions":
+				if seen&2048 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2048
+				x, err := decodeList(r, (*reader).decodePackageCount)
+				if err != nil {
+					return nil, err
+				}
+				v.Redactions = x
+			case "members":
+				if seen&4096 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4096
+				x, err := decodeList(r, (*reader).decodePackageMember)
+				if err != nil {
+					return nil, err
+				}
+				v.Members = x
+			default:
+				if err := r.skipValue(); err != nil {
+					return nil, err
+				}
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&8191 != 8191 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Format); n < 1 || n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.RuntimeVersion); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.OS); n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Programs); n > 128 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Sources); n > 8 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Counts); n > 16 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Gaps); n > 32 {
+		return nil, r.refuse("bad_value")
+	}
+	for _, oaElement := range v.Gaps {
+		if n := len(oaElement); n < 1 || n > 512 {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	if n := len(v.Redactions); n > 16 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Members); n > 258 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeViewSelection() (*ViewSelection, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &ViewSelection{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "programs":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.strList()
+				if err != nil {
+					return nil, err
+				}
+				v.Programs = x
+			case "sources":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.strList()
+				if err != nil {
+					return nil, err
+				}
+				v.Sources = x
+			case "include_oa":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.IncludeOA = x
+			case "min_level":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MinLevel = &x
+			case "text":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Text = x
+			case "since":
+				if seen&32 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 32
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Since = x
+			case "until":
+				if seen&64 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 64
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Until = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&39 != 39 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Programs); n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	for _, oaElement := range v.Programs {
+		if n := len(oaElement); n < 1 || n > 1024 {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	if n := len(v.Sources); n > 8 {
+		return nil, r.refuse("bad_value")
+	}
+	for _, oaElement := range v.Sources {
+		if n := len(oaElement); n < 1 || n > 512 {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	if n := len(v.Text); n != 0 && (n < 1 || n > 256) {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeViewPage() (*ViewPage, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &ViewPage{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "outcome":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				word, ok := ParseViewOutcome(x)
+				if !ok {
+					return nil, r.refuse("bad_enum")
+				}
+				v.Outcome = word
+			case "rows":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := decodeList(r, (*reader).decodeViewRow)
+				if err != nil {
+					return nil, err
+				}
+				v.Rows = x
+			case "next":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Next = x
+			case "follow":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Follow = x
+			case "at_end":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.AtEnd = x
+			case "gaps":
+				if seen&32 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 32
+				x, err := r.strList()
+				if err != nil {
+					return nil, err
+				}
+				v.Gaps = x
+			case "refused":
+				if seen&64 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 64
+				x, err := r.strList()
+				if err != nil {
+					return nil, err
+				}
+				v.Refused = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&127 != 127 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Rows); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Next); n > 32768 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Follow); n > 32768 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Gaps); n > 16 {
+		return nil, r.refuse("bad_value")
+	}
+	for _, oaElement := range v.Gaps {
+		if n := len(oaElement); n < 1 || n > 512 {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	if n := len(v.Refused); n > 72 {
+		return nil, r.refuse("bad_value")
+	}
+	for _, oaElement := range v.Refused {
+		if n := len(oaElement); n < 1 || n > 1024 {
+			return nil, r.refuse("bad_value")
+		}
 	}
 	if !(v.Outcome).Known() {
 		return nil, r.refuse("bad_enum")
@@ -6029,6 +9540,65 @@ func (r *reader) decodeOASinkWriteArguments() (*oaSinkWriteArguments, error) {
 	return v, nil
 }
 
+func (r *reader) decodeOACrashReporterReportArguments() (*oaCrashReporterReportArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaCrashReporterReportArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "crash":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeCrash()
+				if err != nil {
+					return nil, err
+				}
+				v.Crash = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeOAHistoryReaderUsageArguments() (*oaHistoryReaderUsageArguments, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -6322,6 +9892,98 @@ func (r *reader) decodeOAApplicationHistoryReaderReadArguments() (*oaApplication
 	return v, nil
 }
 
+func (r *reader) decodeOAApplicationHistoryReaderReadCompleteArguments() (*oaApplicationHistoryReaderReadCompleteArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaApplicationHistoryReaderReadCompleteArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "target":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeApplicationLogTarget()
+				if err != nil {
+					return nil, err
+				}
+				v.Target = *x
+			case "cursor":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Cursor = x
+			case "max_records":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxRecords = x
+			case "max_bytes":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxBytes = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&15 != 15 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Cursor); n > 131072 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeOAApplicationHistoryReaderReadAboutCallerArguments() (*oaApplicationHistoryReaderReadAboutCallerArguments, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -6406,6 +10068,223 @@ func (r *reader) decodeOAApplicationHistoryReaderReadAboutCallerArguments() (*oa
 	r.pos++
 	r.depth--
 	if seen&15 != 15 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Cursor); n > 131072 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAApplicationHistoryReaderObserveAboutCallerArguments() (*oaApplicationHistoryReaderObserveAboutCallerArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaApplicationHistoryReaderObserveAboutCallerArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "since":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.timestamp()
+				if err != nil {
+					return nil, err
+				}
+				v.Since = x
+			case "cursor":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Cursor = x
+			case "max_records":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxRecords = x
+			case "max_bytes":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxBytes = x
+			case "wait_ms":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.WaitMs = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&31 != 31 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Cursor); n > 131072 {
+		return nil, r.refuse("bad_value")
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAApplicationHistoryReaderReadMemoryArguments() (*oaApplicationHistoryReaderReadMemoryArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaApplicationHistoryReaderReadMemoryArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "target":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeApplicationLogTarget()
+				if err != nil {
+					return nil, err
+				}
+				v.Target = *x
+			case "cursor":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Cursor = x
+			case "max_records":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxRecords = x
+			case "max_bytes":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxBytes = x
+			case "memory_only":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.MemoryOnly = x
+			case "wait_ms":
+				if seen&32 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 32
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.WaitMs = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&63 != 63 {
 		return nil, r.refuse("missing_field")
 	}
 	if n := len(v.Cursor); n > 131072 {
@@ -6697,6 +10576,408 @@ func (r *reader) decodeOASourceReaderStartAtEndArguments() (*oaSourceReaderStart
 	return v, nil
 }
 
+func (r *reader) decodeOASourceReaderFollowSourceArguments() (*oaSourceReaderFollowSourceArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaSourceReaderFollowSourceArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "cursor":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Cursor = x
+			case "wait_ms":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.WaitMs = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Cursor); n < 1 || n > 4096 {
+		return nil, r.refuse("bad_value")
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAPackagerPrepareArguments() (*oaPackagerPrepareArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaPackagerPrepareArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "request":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodePackageRequest()
+				if err != nil {
+					return nil, err
+				}
+				v.Request = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAPackagerReadArguments() (*oaPackagerReadArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaPackagerReadArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "id":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.ID = x
+			case "offset":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Offset = x
+			case "wait_ms":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.WaitMs = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&7 != 7 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.ID); n < 1 || n > 64 {
+		return nil, r.refuse("bad_value")
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAViewReaderReadArguments() (*oaViewReaderReadArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaViewReaderReadArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "selection":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeViewSelection()
+				if err != nil {
+					return nil, err
+				}
+				v.Selection = *x
+			case "cursor":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Cursor = x
+			case "max_rows":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxRows = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&7 != 7 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Cursor); n > 32768 {
+		return nil, r.refuse("bad_value")
+	}
+	if v.MaxRows < 1 || v.MaxRows > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAViewReaderObserveArguments() (*oaViewReaderObserveArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaViewReaderObserveArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "selection":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeViewSelection()
+				if err != nil {
+					return nil, err
+				}
+				v.Selection = *x
+			case "cursor":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Cursor = x
+			case "max_rows":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.MaxRows = x
+			case "wait_ms":
+				if seen&8 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 8
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.WaitMs = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&15 != 15 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Cursor); n > 32768 {
+		return nil, r.refuse("bad_value")
+	}
+	if v.MaxRows < 1 || v.MaxRows > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	if v.WaitMs < 0 || v.WaitMs > 30000 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeOAServiceFrame() (*oaServiceFrame, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -6765,6 +11046,16 @@ func (r *reader) decodeOAServiceFrame() (*oaServiceFrame, error) {
 					return nil, err
 				}
 				v.Arguments = x
+			case "timeout_ms":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.TimeoutMs = &x
 			default:
 				return nil, r.refuse("unknown_field")
 			}
@@ -6949,6 +11240,65 @@ func (r *reader) decodeOAServiceError() (*oaServiceError, error) {
 	r.pos++
 	r.depth--
 	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOACrashReporterReportResult() (*oaCrashReporterReportResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaCrashReporterReportResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = CrashOutcome(x)
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
 		return nil, r.refuse("missing_field")
 	}
 	return v, nil
@@ -7190,6 +11540,65 @@ func (r *reader) decodeOAApplicationHistoryReaderReadResult() (*oaApplicationHis
 	return v, nil
 }
 
+func (r *reader) decodeOAApplicationHistoryReaderReadCompleteResult() (*oaApplicationHistoryReaderReadCompleteResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaApplicationHistoryReaderReadCompleteResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeCompleteLogPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeOAApplicationHistoryReaderReadAboutCallerResult() (*oaApplicationHistoryReaderReadAboutCallerResult, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -7224,6 +11633,124 @@ func (r *reader) decodeOAApplicationHistoryReaderReadAboutCallerResult() (*oaApp
 				}
 				seen |= 1
 				x, err := r.decodeApplicationLogPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAApplicationHistoryReaderObserveAboutCallerResult() (*oaApplicationHistoryReaderObserveAboutCallerResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaApplicationHistoryReaderObserveAboutCallerResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeApplicationLogPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAApplicationHistoryReaderReadMemoryResult() (*oaApplicationHistoryReaderReadMemoryResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaApplicationHistoryReaderReadMemoryResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeApplicationMemoryPage()
 				if err != nil {
 					return nil, err
 				}
@@ -7485,6 +12012,301 @@ func (r *reader) decodeOASourceReaderStartAtEndResult() (*oaSourceReaderStartAtE
 	return v, nil
 }
 
+func (r *reader) decodeOASourceReaderFollowSourceResult() (*oaSourceReaderFollowSourceResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaSourceReaderFollowSourceResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeSourcePage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAPackagerPrepareResult() (*oaPackagerPrepareResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaPackagerPrepareResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodePackagePreparation()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAPackagerReadResult() (*oaPackagerReadResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaPackagerReadResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodePackageChunk()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAViewReaderReadResult() (*oaViewReaderReadResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaViewReaderReadResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeViewPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAViewReaderObserveResult() (*oaViewReaderObserveResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaViewReaderObserveResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeViewPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
 func Decode(in []byte) (*Record, error) {
 	r := &reader{buf: in}
 	r.ws()
@@ -7527,6 +12349,13 @@ func ToJSON(v any) (out []byte, err error) {
 			return nil, &Refusal{Word: "wrong_type"}
 		}
 		return encRecord(nil, v, 0), nil
+	case Crash:
+		return encCrash(nil, &v, 0), nil
+	case *Crash:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encCrash(nil, v, 0), nil
 	case Page:
 		return encPage(nil, &v, 0), nil
 	case *Page:
@@ -7569,6 +12398,20 @@ func ToJSON(v any) (out []byte, err error) {
 			return nil, &Refusal{Word: "wrong_type"}
 		}
 		return encApplicationLogPage(nil, v, 0), nil
+	case CompleteLogPage:
+		return encCompleteLogPage(nil, &v, 0), nil
+	case *CompleteLogPage:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encCompleteLogPage(nil, v, 0), nil
+	case ApplicationMemoryPage:
+		return encApplicationMemoryPage(nil, &v, 0), nil
+	case *ApplicationMemoryPage:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encApplicationMemoryPage(nil, v, 0), nil
 	case SourceDescriptor:
 		return encSourceDescriptor(nil, &v, 0), nil
 	case *SourceDescriptor:
@@ -7604,6 +12447,76 @@ func ToJSON(v any) (out []byte, err error) {
 			return nil, &Refusal{Word: "wrong_type"}
 		}
 		return encSourcePage(nil, v, 0), nil
+	case ViewRow:
+		return encViewRow(nil, &v, 0), nil
+	case *ViewRow:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encViewRow(nil, v, 0), nil
+	case PackageRequest:
+		return encPackageRequest(nil, &v, 0), nil
+	case *PackageRequest:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encPackageRequest(nil, v, 0), nil
+	case PackagePreparation:
+		return encPackagePreparation(nil, &v, 0), nil
+	case *PackagePreparation:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encPackagePreparation(nil, v, 0), nil
+	case PackageChunk:
+		return encPackageChunk(nil, &v, 0), nil
+	case *PackageChunk:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encPackageChunk(nil, v, 0), nil
+	case PackageItem:
+		return encPackageItem(nil, &v, 0), nil
+	case *PackageItem:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encPackageItem(nil, v, 0), nil
+	case PackageCount:
+		return encPackageCount(nil, &v, 0), nil
+	case *PackageCount:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encPackageCount(nil, v, 0), nil
+	case PackageMember:
+		return encPackageMember(nil, &v, 0), nil
+	case *PackageMember:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encPackageMember(nil, v, 0), nil
+	case PackageManifest:
+		return encPackageManifest(nil, &v, 0), nil
+	case *PackageManifest:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encPackageManifest(nil, v, 0), nil
+	case ViewSelection:
+		return encViewSelection(nil, &v, 0), nil
+	case *ViewSelection:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encViewSelection(nil, v, 0), nil
+	case ViewPage:
+		return encViewPage(nil, &v, 0), nil
+	case *ViewPage:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encViewPage(nil, v, 0), nil
 	case EndpointRefusalDetail:
 		return encEndpointRefusalDetail(nil, &v, 0), nil
 	case *EndpointRefusalDetail:
@@ -7668,6 +12581,20 @@ func FromJSON(data []byte, v any) error {
 			return &Refusal{Word: "wrong_type"}
 		}
 		x, err := r.decodeRecord()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *Crash:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodeCrash()
 		if err != nil {
 			return err
 		}
@@ -7761,6 +12688,34 @@ func FromJSON(data []byte, v any) error {
 		}
 		*p = *x
 		return nil
+	case *CompleteLogPage:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodeCompleteLogPage()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *ApplicationMemoryPage:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodeApplicationMemoryPage()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
 	case *SourceDescriptor:
 		if p == nil {
 			return &Refusal{Word: "wrong_type"}
@@ -7822,6 +12777,146 @@ func FromJSON(data []byte, v any) error {
 			return &Refusal{Word: "wrong_type"}
 		}
 		x, err := r.decodeSourcePage()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *ViewRow:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodeViewRow()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *PackageRequest:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodePackageRequest()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *PackagePreparation:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodePackagePreparation()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *PackageChunk:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodePackageChunk()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *PackageItem:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodePackageItem()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *PackageCount:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodePackageCount()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *PackageMember:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodePackageMember()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *PackageManifest:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodePackageManifest()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *ViewSelection:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodeViewSelection()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *ViewPage:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodeViewPage()
 		if err != nil {
 			return err
 		}
@@ -7907,7 +13002,7 @@ func FromJSON(data []byte, v any) error {
 
 // refusals is in the order two of them are chosen between.
 
-var refusals = []string{"malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_field", "unknown_field", "missing_field", "bad_schema", "bad_enum", "bad_value", "trailing_bytes"}
+var refusals = []string{"malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_field", "unknown_field", "missing_field", "bad_schema", "bad_enum", "bad_binary", "bad_value", "trailing_bytes"}
 
 func refusalRank(word string) int {
 	for i, w := range refusals {
@@ -7916,6 +13011,84 @@ func refusalRank(word string) int {
 		}
 	}
 	return -1
+}
+
+func encodeBinary(value []byte) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	out := make([]byte, 0, ((len(value)+2)/3)*4)
+	for i := 0; i < len(value); i += 3 {
+		n := len(value) - i
+		v := uint32(value[i]) << 16
+		if n > 1 {
+			v |= uint32(value[i+1]) << 8
+		}
+		if n > 2 {
+			v |= uint32(value[i+2])
+		}
+		out = append(out, alphabet[v>>18], alphabet[(v>>12)&63])
+		if n > 1 {
+			out = append(out, alphabet[(v>>6)&63])
+		} else {
+			out = append(out, '=')
+		}
+		if n > 2 {
+			out = append(out, alphabet[v&63])
+		} else {
+			out = append(out, '=')
+		}
+	}
+	return string(out)
+}
+func (r *reader) binary() ([]byte, error) {
+	text, err := r.str()
+	if err != nil {
+		return nil, err
+	}
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	if len(text)%4 != 0 {
+		return nil, r.refuse("bad_binary")
+	}
+	out := make([]byte, 0, len(text)/4*3)
+	for i := 0; i < len(text); i += 4 {
+		var v uint32
+		pad := 0
+		for j := 0; j < 4; j++ {
+			c := text[i+j]
+			digit := -1
+			if c == '=' {
+				if j < 2 || i+4 != len(text) {
+					return nil, r.refuse("bad_binary")
+				}
+				pad++
+				digit = 0
+			} else {
+				if pad != 0 {
+					return nil, r.refuse("bad_binary")
+				}
+				for k := 0; k < len(alphabet); k++ {
+					if alphabet[k] == c {
+						digit = k
+						break
+					}
+				}
+			}
+			if digit < 0 {
+				return nil, r.refuse("bad_binary")
+			}
+			v = (v << 6) | uint32(digit)
+		}
+		out = append(out, byte(v>>16))
+		if pad < 2 {
+			out = append(out, byte(v>>8))
+		}
+		if pad == 0 {
+			out = append(out, byte(v))
+		}
+	}
+	if encodeBinary(out) != text {
+		return nil, r.refuse("bad_binary")
+	}
+	return out, nil
 }
 
 // A transport consumes or copies frames before returning. WriteFrame is one-way.
@@ -7938,6 +13111,93 @@ func servicePayload(frame []byte) (*oaServiceFrame, error) {
 		return nil, DispatchError("unknown_version")
 	}
 	return v, nil
+}
+
+// CallContext is the context a handler of frame runs under: parent, the
+// transport's call context, which ends when the caller's connection closes,
+// ending also when the caller's remaining time the envelope carries runs out
+// (timeout_ms, abstraction-ipc IPC-A1). A frame without timeout_ms keeps
+// parent's own deadline, the server's documented default.
+func CallContext(parent context.Context, frame []byte) (context.Context, context.CancelFunc) {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return context.WithCancel(parent)
+	}
+	return callContext(parent, v)
+}
+
+// maxTimeoutMs is 100 years: a timeout_ms above it reads as absent (IPC-A1).
+const maxTimeoutMs = int64(100 * 365 * 24 * 3600 * 1000)
+
+func callContext(parent context.Context, v *oaServiceFrame) (context.Context, context.CancelFunc) {
+	if v.TimeoutMs == nil || *v.TimeoutMs > maxTimeoutMs {
+		return context.WithCancel(parent)
+	}
+	ms := *v.TimeoutMs
+	if ms < 0 {
+		ms = 0
+	}
+	return context.WithTimeout(parent, time.Duration(ms)*time.Millisecond)
+}
+
+// RetimedFrame is frame with its timeout_ms set to timeoutMs, or removed when
+// timeoutMs is nil, for a relay that forwards a frame it received
+// (abstraction-ipc IPC-D2): the remainder to a peer that reads it, nothing to
+// one that did not advertise it (IPC-S6).
+func RetimedFrame(frame []byte, timeoutMs *int64) (out []byte, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				out = nil
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	v, err := servicePayload(frame)
+	if err != nil {
+		return nil, err
+	}
+	v.TimeoutMs = timeoutMs
+	out = encOAServiceFrame(nil, v, 0)
+	if _, err = servicePayload(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// exchangeTimed sends a client's frame. A transport whose peer reads
+// timeout_ms (IPC-S6) has it rebuilt with the call's remaining milliseconds
+// when it writes; any other transport sends frame as it is.
+func exchangeTimed(t interface{}, frame []byte, v oaServiceFrame) ([]byte, error) {
+	if x, ok := t.(interface {
+		ExchangeFrameTimed([]byte, func(int64) ([]byte, error)) ([]byte, error)
+	}); ok {
+		return x.ExchangeFrameTimed(frame, func(ms int64) (out []byte, err error) {
+			defer func() {
+				if p := recover(); p != nil {
+					if e, ok := p.(*Refusal); ok {
+						out = nil
+						err = e
+					} else {
+						panic(p)
+					}
+				}
+			}()
+			v.TimeoutMs = &ms
+			out = encOAServiceFrame(nil, &v, 0)
+			if _, err = servicePayload(out); err != nil {
+				return nil, err
+			}
+			return out, nil
+		})
+	}
+	x, ok := t.(interface{ ExchangeFrame([]byte) ([]byte, error) })
+	if !ok {
+		return nil, DispatchError("wrong_mode")
+	}
+	return x.ExchangeFrame(frame)
 }
 
 // ServiceName validates the request envelope and version for routing. The chosen
@@ -8028,13 +13288,13 @@ func serviceReply(v *oaServiceFrame, payload Raw, err error) (frame []byte, outE
 	}()
 	reply := oaServiceReply{Version: 1, Service: v.Service, Method: v.Method, Ok: err == nil, Payload: payload}
 	if err != nil {
-		e := oaServiceError{Code: string(ServiceErrorCodeHandlerError), Message: "handler failed"}
+		e := oaServiceError{Code: string(ServiceErrorCodeInternal), Message: "handler failed"}
 		switch x := err.(type) {
 		case *ServiceError:
 			if x.Code != "" {
 				e.Code = string(x.Code)
+				e.Message = x.Message
 			}
-			e.Message = x.Message
 		case DispatchError:
 			e.Code = string(x)
 			e.Message = ""
@@ -8054,7 +13314,12 @@ func serviceReply(v *oaServiceFrame, payload Raw, err error) (frame []byte, outE
 	return frame, nil
 }
 
-// handlerPanic writes a recovered handler panic and its stack to standard error.
+// handlerPanicSlog is log/slog's handler as this package found it; a program
+// that replaces it receives handler panics (logging LOG-S18).
+var handlerPanicSlog = slog.Default().Handler()
+
+// handlerPanic writes a recovered handler panic and its stack to standard
+// error, and to the program's own slog handler when it installed one.
 func handlerPanic(service, method string, p interface{}) {
 	value := "a value that is neither a string nor an error"
 	func() {
@@ -8068,7 +13333,14 @@ func handlerPanic(service, method string, p interface{}) {
 			value = v.String()
 		}
 	}()
-	print(service, " ", method, ": handler panic: ", value, "\n", string(debug.Stack()))
+	stack := string(debug.Stack())
+	print(service, " ", method, ": handler panic: ", value, "\n", stack)
+	go func() {
+		defer func() { _ = recover() }()
+		if slog.Default().Handler() != handlerPanicSlog {
+			slog.Error("handler panic", "crash.kind", "panic", "crash.source", "dispatcher", "crash.service", service, "crash.method", method, "crash.value", value, "crash.stack", stack)
+		}
+	}()
 }
 
 // EndpointContract is abstraction.facade/endpoint@1, which every dispatcher
@@ -8186,6 +13458,18 @@ func ServeEndpoint(frame []byte, program, version string, services ...ServedServ
 
 // ServeEndpointWithChecks supplies one program-level observation list.
 func ServeEndpointWithChecks(frame []byte, program, version string, checks []EndpointProducerCheck, services ...ServedService) ([]byte, error) {
+	return serveEndpoint(context.Background(), frame, program, version, checks, services...)
+}
+
+// ServeEndpointContext is ServeEndpoint under the transport's call context,
+// which ends when the caller's connection closes. Each service answers
+// through its ExchangeFrameContext, whose handler runs under ctx ending also
+// at the caller's timeout_ms.
+func ServeEndpointContext(ctx context.Context, frame []byte, program, version string, services ...ServedService) ([]byte, error) {
+	return serveEndpoint(ctx, frame, program, version, nil, services...)
+}
+
+func serveEndpoint(ctx context.Context, frame []byte, program, version string, checks []EndpointProducerCheck, services ...ServedService) ([]byte, error) {
 	v, err := servicePayload(frame)
 	if err != nil {
 		return nil, err
@@ -8200,6 +13484,11 @@ func ServeEndpointWithChecks(frame []byte, program, version string, checks []End
 	for _, service := range services {
 		if service.ServiceContract() != v.Service {
 			continue
+		}
+		if exchanger, ok := service.(interface {
+			ExchangeFrameContext(context.Context, []byte) ([]byte, error)
+		}); ok {
+			return exchanger.ExchangeFrameContext(ctx, frame)
 		}
 		if exchanger, ok := service.(interface{ ExchangeFrame([]byte) ([]byte, error) }); ok {
 			return exchanger.ExchangeFrame(frame)
@@ -8280,7 +13569,7 @@ func ServeEndpointRemote(frame []byte, program, version string, admit func(contr
 		defer func() {
 			if p := recover(); p != nil {
 				handlerPanic(v.Service, v.Method+" admission", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}()
 		return admit(v.Service, v.Method, profile)
@@ -8342,6 +13631,63 @@ func RemoteMethodProfile(service interface{}, contract, method string) string {
 	return "local"
 }
 
+// contextTransport sends each frame under one context. A context already done
+// sends nothing; otherwise the frame goes through the transport's
+// ExchangeFrameContext or WriteFrameContext when it has them, as
+// listen.FrameClient does, or its ExchangeFrame or WriteFrame.
+type contextTransport struct {
+	transport interface{}
+	ctx       context.Context
+}
+
+func withContext(transport interface{}, ctx context.Context) contextTransport {
+	if c, ok := transport.(contextTransport); ok {
+		transport = c.transport
+	}
+	return contextTransport{transport: transport, ctx: ctx}
+}
+func (c contextTransport) ExchangeFrame(frame []byte) ([]byte, error) {
+	if err := c.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if t, ok := c.transport.(interface {
+		ExchangeFrameContext(context.Context, []byte) ([]byte, error)
+	}); ok {
+		return t.ExchangeFrameContext(c.ctx, frame)
+	}
+	t, ok := c.transport.(interface{ ExchangeFrame([]byte) ([]byte, error) })
+	if !ok {
+		return nil, DispatchError("wrong_mode")
+	}
+	return t.ExchangeFrame(frame)
+}
+func (c contextTransport) ExchangeFrameTimed(frame []byte, timed func(int64) ([]byte, error)) ([]byte, error) {
+	if err := c.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if t, ok := c.transport.(interface {
+		ExchangeFrameTimedContext(context.Context, []byte, func(int64) ([]byte, error)) ([]byte, error)
+	}); ok {
+		return t.ExchangeFrameTimedContext(c.ctx, frame, timed)
+	}
+	return c.ExchangeFrame(frame)
+}
+func (c contextTransport) WriteFrame(frame []byte) error {
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
+	if t, ok := c.transport.(interface {
+		WriteFrameContext(context.Context, []byte) error
+	}); ok {
+		return t.WriteFrameContext(c.ctx, frame)
+	}
+	t, ok := c.transport.(interface{ WriteFrame([]byte) error })
+	if !ok {
+		return DispatchError("wrong_mode")
+	}
+	return t.WriteFrame(frame)
+}
+
 type Sink interface {
 	Write(record Record) error
 }
@@ -8352,8 +13698,26 @@ type SinkClient struct{ transport SinkTransport }
 
 func NewSinkClient(t SinkTransport) *SinkClient { return &SinkClient{transport: t} }
 
-type SinkDispatcher struct{ Handler Sink }
+type SinkDispatcher struct {
+	Handler Sink
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) Sink
+}
 
+func (d *SinkDispatcher) handler(ctx context.Context, v *oaServiceFrame) (Sink, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *SinkClient) WithContext(ctx context.Context) *SinkClient {
+	return &SinkClient{transport: withContext(c.transport, ctx)}
+}
 func (d *SinkDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
 	if contract != d.ServiceContract() {
 		return "local", false
@@ -8435,10 +13799,257 @@ func (d *SinkDispatcher) WriteFrame(frame []byte) error {
 			return r.refuse("trailing_bytes")
 		}
 		_ = args
-		return d.Handler.Write(args.Record)
+		h, done := d.handler(context.Background(), v)
+		defer done()
+		return h.Write(args.Record)
 	default:
 		return DispatchError("unknown_method")
 	}
+}
+
+type CrashReporter interface {
+	Report(crash Crash) (CrashOutcome, error)
+}
+type CrashReporterTransport interface {
+	FrameExchanger
+}
+type CrashReporterClient struct{ transport CrashReporterTransport }
+
+func NewCrashReporterClient(t CrashReporterTransport) *CrashReporterClient {
+	return &CrashReporterClient{transport: t}
+}
+
+type CrashReporterDispatcher struct {
+	Handler CrashReporter
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) CrashReporter
+}
+
+func (d *CrashReporterDispatcher) handler(ctx context.Context, v *oaServiceFrame) (CrashReporter, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *CrashReporterClient) WithContext(ctx context.Context) *CrashReporterClient {
+	return &CrashReporterClient{transport: withContext(c.transport, ctx)}
+}
+func (d *CrashReporterDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
+	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
+		return "see", true
+	}
+	if contract == "abstraction.facade/endpoint@2" && method == "Describe" {
+		return "see", true
+	}
+	if contract != d.ServiceContract() {
+		return "local", false
+	}
+	switch method {
+	case "Report":
+		return "local", true
+	}
+	return "local", false
+}
+func (c *CrashReporterClient) Report(crash Crash) (result CrashOutcome, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaCrashReporterReportArguments{Crash: crash}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/crash@1", Method: "Report", Arguments: Raw(encOACrashReporterReportArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaCrashReporterReportResult
+	decoded, err = r.decodeOACrashReporterReportResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// ReportPanic reports a recovered panic as the caller's own crash through abstraction.logging/crash@1
+// Report: kind panic, the panic value as text, the goroutine stack and the
+// program's own name, each cut to its declared length on a character boundary.
+// The caller panics again with the same value once this returns.
+func (c *CrashReporterClient) ReportPanic(program string, value interface{}, stack []byte) error {
+	text := "a value that is neither a string nor an error"
+	func() {
+		defer func() { _ = recover() }()
+		switch v := value.(type) {
+		case string:
+			text = v
+		case error:
+			text = v.Error()
+		case interface{ String() string }:
+			text = v.String()
+		}
+	}()
+	_, err := c.Report(Crash{Kind: CrashKind("panic"), Stack: crashCut(string(stack), 262144), Value: crashCut(text, 16384), Program: crashCut(program, 256)})
+	return err
+}
+
+// crashCut keeps at most max bytes of s, cut on a character boundary.
+func crashCut(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && s[max]&0xC0 == 0x80 {
+		max--
+	}
+	return s[:max]
+}
+
+// DescribeService is this dispatcher's service as abstraction.facade/endpoint@1 Describe lists it:
+// ready unless its handler implements Ready() (bool, string) and reports otherwise.
+func (d *CrashReporterDispatcher) DescribeService() (contract string, ready bool, why string) {
+	if h, ok := d.Handler.(interface{ Ready() (bool, string) }); ok {
+		if ready, why = h.Ready(); ready {
+			why = ""
+		}
+		return "abstraction.logging/crash@1", ready, why
+	}
+	return "abstraction.logging/crash@1", true, ""
+}
+
+// DescribeServiceMetadata returns optional handler display facts for Describe.
+// They grant no authority and do not change service admission.
+func (d *CrashReporterDispatcher) DescribeServiceMetadata() (guarantees []string, capabilities map[string]string) {
+	if h, ok := d.Handler.(interface {
+		DescribeMetadata() ([]string, map[string]string)
+	}); ok {
+		return h.DescribeMetadata()
+	}
+	return nil, nil
+}
+
+// ServiceContract is the wire name ServeEndpoint routes this dispatcher's frames by.
+func (d *CrashReporterDispatcher) ServiceContract() string { return "abstraction.logging/crash@1" }
+
+// DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
+func (d *CrashReporterDispatcher) DescribeServiceDefinitionHash() string {
+	return "sha256:ee156b60624a4f86e25605e25d008d5c2ba6b8066a4ce686ded67078dc58bfa1"
+}
+func (d *CrashReporterDispatcher) WriteFrame(frame []byte) error {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return err
+	}
+	if v.Service != "abstraction.logging/crash@1" {
+		return DispatchError("unknown_service")
+	}
+	switch v.Method {
+	case "Report":
+		return DispatchError("wrong_mode")
+	default:
+		return DispatchError("unknown_method")
+	}
+}
+
+// ExchangeFrame answers one request frame outside any transport call.
+func (d *CrashReporterDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *CrashReporterDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return nil, err
+	}
+	if v.Service == EndpointContract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service == EndpointV2Contract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service != "abstraction.logging/crash@1" {
+		return serviceReply(v, "", DispatchError("unknown_service"))
+	}
+	switch v.Method {
+	case "Report":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOACrashReporterReportArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeReport(h, args)
+		return serviceReply(v, payload, err)
+	default:
+		return serviceReply(v, "", DispatchError("unknown_method"))
+	}
+}
+func (d *CrashReporterDispatcher) invokeReport(h CrashReporter, args *oaCrashReporterReportArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/crash@1", "Report", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result CrashOutcome
+	result, err = h.Report(args.Crash)
+	if err != nil {
+		return
+	}
+	value := oaCrashReporterReportResult{Value: result}
+	payload = Raw(encOACrashReporterReportResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOACrashReporterReportResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
 }
 
 type HistoryReader interface {
@@ -8454,8 +14065,26 @@ func NewHistoryReaderClient(t HistoryReaderTransport) *HistoryReaderClient {
 	return &HistoryReaderClient{transport: t}
 }
 
-type HistoryReaderDispatcher struct{ Handler HistoryReader }
+type HistoryReaderDispatcher struct {
+	Handler HistoryReader
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) HistoryReader
+}
 
+func (d *HistoryReaderDispatcher) handler(ctx context.Context, v *oaServiceFrame) (HistoryReader, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *HistoryReaderClient) WithContext(ctx context.Context) *HistoryReaderClient {
+	return &HistoryReaderClient{transport: withContext(c.transport, ctx)}
+}
 func (d *HistoryReaderDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
 	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
 		return "see", true
@@ -8491,7 +14120,7 @@ func (c *HistoryReaderClient) Usage() (result HistoryUsageResult, err error) {
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -8537,7 +14166,7 @@ func (c *HistoryReaderClient) Read(cursor string, maxRecords, maxBytes int64) (r
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -8610,7 +14239,16 @@ func (d *HistoryReaderDispatcher) WriteFrame(frame []byte) error {
 		return DispatchError("unknown_method")
 	}
 }
+
+// ExchangeFrame answers one request frame outside any transport call.
 func (d *HistoryReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *HistoryReaderDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
 	v, err := servicePayload(frame)
 	if err != nil {
 		return nil, err
@@ -8636,7 +14274,9 @@ func (d *HistoryReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeUsage(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeUsage(h, args)
 		return serviceReply(v, payload, err)
 	case "Read":
 		r := &reader{buf: []byte(v.Arguments), depth: 1}
@@ -8649,13 +14289,15 @@ func (d *HistoryReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeRead(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeRead(h, args)
 		return serviceReply(v, payload, err)
 	default:
 		return serviceReply(v, "", DispatchError("unknown_method"))
 	}
 }
-func (d *HistoryReaderDispatcher) invokeUsage(args *oaHistoryReaderUsageArguments) (payload Raw, err error) {
+func (d *HistoryReaderDispatcher) invokeUsage(h HistoryReader, args *oaHistoryReaderUsageArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -8663,12 +14305,12 @@ func (d *HistoryReaderDispatcher) invokeUsage(args *oaHistoryReaderUsageArgument
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/reader@1", "Usage", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result HistoryUsageResult
-	result, err = d.Handler.Usage()
+	result, err = h.Usage()
 	if err != nil {
 		return
 	}
@@ -8692,7 +14334,7 @@ func (d *HistoryReaderDispatcher) invokeUsage(args *oaHistoryReaderUsageArgument
 	}
 	return
 }
-func (d *HistoryReaderDispatcher) invokeRead(args *oaHistoryReaderReadArguments) (payload Raw, err error) {
+func (d *HistoryReaderDispatcher) invokeRead(h HistoryReader, args *oaHistoryReaderReadArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -8700,12 +14342,12 @@ func (d *HistoryReaderDispatcher) invokeRead(args *oaHistoryReaderReadArguments)
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/reader@1", "Read", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result Page
-	result, err = d.Handler.Read(args.Cursor, args.MaxRecords, args.MaxBytes)
+	result, err = h.Read(args.Cursor, args.MaxRecords, args.MaxBytes)
 	if err != nil {
 		return
 	}
@@ -8738,8 +14380,26 @@ func NewHistoryObserverClient(t HistoryObserverTransport) *HistoryObserverClient
 	return &HistoryObserverClient{transport: t}
 }
 
-type HistoryObserverDispatcher struct{ Handler HistoryObserver }
+type HistoryObserverDispatcher struct {
+	Handler HistoryObserver
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) HistoryObserver
+}
 
+func (d *HistoryObserverDispatcher) handler(ctx context.Context, v *oaServiceFrame) (HistoryObserver, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *HistoryObserverClient) WithContext(ctx context.Context) *HistoryObserverClient {
+	return &HistoryObserverClient{transport: withContext(c.transport, ctx)}
+}
 func (d *HistoryObserverDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
 	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
 		return "see", true
@@ -8773,7 +14433,7 @@ func (c *HistoryObserverClient) Observe(cursor string, maxRecords, maxBytes, wai
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -8844,7 +14504,16 @@ func (d *HistoryObserverDispatcher) WriteFrame(frame []byte) error {
 		return DispatchError("unknown_method")
 	}
 }
+
+// ExchangeFrame answers one request frame outside any transport call.
 func (d *HistoryObserverDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *HistoryObserverDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
 	v, err := servicePayload(frame)
 	if err != nil {
 		return nil, err
@@ -8870,13 +14539,15 @@ func (d *HistoryObserverDispatcher) ExchangeFrame(frame []byte) ([]byte, error) 
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeObserve(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeObserve(h, args)
 		return serviceReply(v, payload, err)
 	default:
 		return serviceReply(v, "", DispatchError("unknown_method"))
 	}
 }
-func (d *HistoryObserverDispatcher) invokeObserve(args *oaHistoryObserverObserveArguments) (payload Raw, err error) {
+func (d *HistoryObserverDispatcher) invokeObserve(h HistoryObserver, args *oaHistoryObserverObserveArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -8884,12 +14555,12 @@ func (d *HistoryObserverDispatcher) invokeObserve(args *oaHistoryObserverObserve
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/observer@1", "Observe", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result Page
-	result, err = d.Handler.Observe(args.Cursor, args.MaxRecords, args.MaxBytes, args.WaitMs)
+	result, err = h.Observe(args.Cursor, args.MaxRecords, args.MaxBytes, args.WaitMs)
 	if err != nil {
 		return
 	}
@@ -8912,7 +14583,10 @@ func (d *HistoryObserverDispatcher) invokeObserve(args *oaHistoryObserverObserve
 
 type ApplicationHistoryReader interface {
 	Read(target ApplicationLogTarget, cursor string, maxRecords, maxBytes int64) (ApplicationLogPage, error)
+	ReadComplete(target ApplicationLogTarget, cursor string, maxRecords, maxBytes int64) (CompleteLogPage, error)
 	ReadAboutCaller(since, cursor string, maxRecords, maxBytes int64) (ApplicationLogPage, error)
+	ObserveAboutCaller(since, cursor string, maxRecords, maxBytes, waitMs int64) (ApplicationLogPage, error)
+	ReadMemory(target ApplicationLogTarget, cursor string, maxRecords, maxBytes int64, memoryOnly bool, waitMs int64) (ApplicationMemoryPage, error)
 }
 type ApplicationHistoryReaderTransport interface {
 	FrameExchanger
@@ -8925,8 +14599,26 @@ func NewApplicationHistoryReaderClient(t ApplicationHistoryReaderTransport) *App
 	return &ApplicationHistoryReaderClient{transport: t}
 }
 
-type ApplicationHistoryReaderDispatcher struct{ Handler ApplicationHistoryReader }
+type ApplicationHistoryReaderDispatcher struct {
+	Handler ApplicationHistoryReader
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) ApplicationHistoryReader
+}
 
+func (d *ApplicationHistoryReaderDispatcher) handler(ctx context.Context, v *oaServiceFrame) (ApplicationHistoryReader, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *ApplicationHistoryReaderClient) WithContext(ctx context.Context) *ApplicationHistoryReaderClient {
+	return &ApplicationHistoryReaderClient{transport: withContext(c.transport, ctx)}
+}
 func (d *ApplicationHistoryReaderDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
 	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
 		return "see", true
@@ -8940,7 +14632,13 @@ func (d *ApplicationHistoryReaderDispatcher) RemoteMethodProfile(contract, metho
 	switch method {
 	case "Read":
 		return "local", true
+	case "ReadComplete":
+		return "local", true
 	case "ReadAboutCaller":
+		return "local", true
+	case "ObserveAboutCaller":
+		return "local", true
+	case "ReadMemory":
 		return "local", true
 	}
 	return "local", false
@@ -8962,7 +14660,7 @@ func (c *ApplicationHistoryReaderClient) Read(target ApplicationLogTarget, curso
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -8975,6 +14673,48 @@ func (c *ApplicationHistoryReaderClient) Read(target ApplicationLogTarget, curso
 	r.ws()
 	var decoded *oaApplicationHistoryReaderReadResult
 	decoded, err = r.decodeOAApplicationHistoryReaderReadResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+func (c *ApplicationHistoryReaderClient) ReadComplete(target ApplicationLogTarget, cursor string, maxRecords, maxBytes int64) (result CompleteLogPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaApplicationHistoryReaderReadCompleteArguments{Target: target, Cursor: cursor, MaxRecords: maxRecords, MaxBytes: maxBytes}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/reader@2", Method: "ReadComplete", Arguments: Raw(encOAApplicationHistoryReaderReadCompleteArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaApplicationHistoryReaderReadCompleteResult
+	decoded, err = r.decodeOAApplicationHistoryReaderReadCompleteResult()
 	if err != nil {
 		return
 	}
@@ -9004,7 +14744,7 @@ func (c *ApplicationHistoryReaderClient) ReadAboutCaller(since, cursor string, m
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -9017,6 +14757,111 @@ func (c *ApplicationHistoryReaderClient) ReadAboutCaller(since, cursor string, m
 	r.ws()
 	var decoded *oaApplicationHistoryReaderReadAboutCallerResult
 	decoded, err = r.decodeOAApplicationHistoryReaderReadAboutCallerResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+func (c *ApplicationHistoryReaderClient) ObserveAboutCaller(since, cursor string, maxRecords, maxBytes, waitMs int64) (result ApplicationLogPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaApplicationHistoryReaderObserveAboutCallerArguments{Since: since, Cursor: cursor, MaxRecords: maxRecords, MaxBytes: maxBytes, WaitMs: waitMs}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/reader@2", Method: "ObserveAboutCaller", Arguments: Raw(encOAApplicationHistoryReaderObserveAboutCallerArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaApplicationHistoryReaderObserveAboutCallerResult
+	decoded, err = r.decodeOAApplicationHistoryReaderObserveAboutCallerResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// ObserveAboutCallerPages yields one bounded observation per request. A later range resumes
+// at the last successful cursor after an error; no call is retried inside a request.
+func (c *ApplicationHistoryReaderClient) ObserveAboutCallerPages(since, cursor string, maxRecords, maxBytes, waitMs int64) func(func(ApplicationLogPage, error) bool) {
+	return func(_observeYield func(ApplicationLogPage, error) bool) {
+		if waitMs < 0 || waitMs > 30000 {
+			var _observePage ApplicationLogPage
+			_observeYield(_observePage, &ServiceError{Code: "invalid_request", Message: "observe wait_ms is 0..30000"})
+			return
+		}
+		for {
+			_observePage, _observeErr := c.ObserveAboutCaller(since, cursor, maxRecords, maxBytes, waitMs)
+			if _observeErr == nil {
+				cursor = _observePage.Next
+			}
+			if !_observeYield(_observePage, _observeErr) || _observeErr != nil {
+				return
+			}
+		}
+	}
+}
+func (c *ApplicationHistoryReaderClient) ReadMemory(target ApplicationLogTarget, cursor string, maxRecords, maxBytes int64, memoryOnly bool, waitMs int64) (result ApplicationMemoryPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaApplicationHistoryReaderReadMemoryArguments{Target: target, Cursor: cursor, MaxRecords: maxRecords, MaxBytes: maxBytes, MemoryOnly: memoryOnly, WaitMs: waitMs}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/reader@2", Method: "ReadMemory", Arguments: Raw(encOAApplicationHistoryReaderReadMemoryArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaApplicationHistoryReaderReadMemoryResult
+	decoded, err = r.decodeOAApplicationHistoryReaderReadMemoryResult()
 	if err != nil {
 		return
 	}
@@ -9060,7 +14905,7 @@ func (d *ApplicationHistoryReaderDispatcher) ServiceContract() string {
 
 // DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
 func (d *ApplicationHistoryReaderDispatcher) DescribeServiceDefinitionHash() string {
-	return "sha256:fc7e2fa91616aaab0b16fa66e09959bae392f103a3b183d23b53a8946f2cff80"
+	return "sha256:a72919838afb0f21138d9cbf537c7e10d04b7eec4fdfb35989b4da6247d28dd5"
 }
 func (d *ApplicationHistoryReaderDispatcher) WriteFrame(frame []byte) error {
 	v, err := servicePayload(frame)
@@ -9073,13 +14918,28 @@ func (d *ApplicationHistoryReaderDispatcher) WriteFrame(frame []byte) error {
 	switch v.Method {
 	case "Read":
 		return DispatchError("wrong_mode")
+	case "ReadComplete":
+		return DispatchError("wrong_mode")
 	case "ReadAboutCaller":
+		return DispatchError("wrong_mode")
+	case "ObserveAboutCaller":
+		return DispatchError("wrong_mode")
+	case "ReadMemory":
 		return DispatchError("wrong_mode")
 	default:
 		return DispatchError("unknown_method")
 	}
 }
+
+// ExchangeFrame answers one request frame outside any transport call.
 func (d *ApplicationHistoryReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *ApplicationHistoryReaderDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
 	v, err := servicePayload(frame)
 	if err != nil {
 		return nil, err
@@ -9105,7 +14965,24 @@ func (d *ApplicationHistoryReaderDispatcher) ExchangeFrame(frame []byte) ([]byte
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeRead(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeRead(h, args)
+		return serviceReply(v, payload, err)
+	case "ReadComplete":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAApplicationHistoryReaderReadCompleteArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeReadComplete(h, args)
 		return serviceReply(v, payload, err)
 	case "ReadAboutCaller":
 		r := &reader{buf: []byte(v.Arguments), depth: 1}
@@ -9118,13 +14995,45 @@ func (d *ApplicationHistoryReaderDispatcher) ExchangeFrame(frame []byte) ([]byte
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeReadAboutCaller(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeReadAboutCaller(h, args)
+		return serviceReply(v, payload, err)
+	case "ObserveAboutCaller":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAApplicationHistoryReaderObserveAboutCallerArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeObserveAboutCaller(h, args)
+		return serviceReply(v, payload, err)
+	case "ReadMemory":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAApplicationHistoryReaderReadMemoryArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeReadMemory(h, args)
 		return serviceReply(v, payload, err)
 	default:
 		return serviceReply(v, "", DispatchError("unknown_method"))
 	}
 }
-func (d *ApplicationHistoryReaderDispatcher) invokeRead(args *oaApplicationHistoryReaderReadArguments) (payload Raw, err error) {
+func (d *ApplicationHistoryReaderDispatcher) invokeRead(h ApplicationHistoryReader, args *oaApplicationHistoryReaderReadArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -9132,12 +15041,12 @@ func (d *ApplicationHistoryReaderDispatcher) invokeRead(args *oaApplicationHisto
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/reader@2", "Read", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result ApplicationLogPage
-	result, err = d.Handler.Read(args.Target, args.Cursor, args.MaxRecords, args.MaxBytes)
+	result, err = h.Read(args.Target, args.Cursor, args.MaxRecords, args.MaxBytes)
 	if err != nil {
 		return
 	}
@@ -9157,7 +15066,40 @@ func (d *ApplicationHistoryReaderDispatcher) invokeRead(args *oaApplicationHisto
 	}
 	return
 }
-func (d *ApplicationHistoryReaderDispatcher) invokeReadAboutCaller(args *oaApplicationHistoryReaderReadAboutCallerArguments) (payload Raw, err error) {
+func (d *ApplicationHistoryReaderDispatcher) invokeReadComplete(h ApplicationHistoryReader, args *oaApplicationHistoryReaderReadCompleteArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/reader@2", "ReadComplete", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result CompleteLogPage
+	result, err = h.ReadComplete(args.Target, args.Cursor, args.MaxRecords, args.MaxBytes)
+	if err != nil {
+		return
+	}
+	value := oaApplicationHistoryReaderReadCompleteResult{Value: result}
+	payload = Raw(encOAApplicationHistoryReaderReadCompleteResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAApplicationHistoryReaderReadCompleteResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *ApplicationHistoryReaderDispatcher) invokeReadAboutCaller(h ApplicationHistoryReader, args *oaApplicationHistoryReaderReadAboutCallerArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -9165,12 +15107,12 @@ func (d *ApplicationHistoryReaderDispatcher) invokeReadAboutCaller(args *oaAppli
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/reader@2", "ReadAboutCaller", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result ApplicationLogPage
-	result, err = d.Handler.ReadAboutCaller(args.Since, args.Cursor, args.MaxRecords, args.MaxBytes)
+	result, err = h.ReadAboutCaller(args.Since, args.Cursor, args.MaxRecords, args.MaxBytes)
 	if err != nil {
 		return
 	}
@@ -9179,6 +15121,72 @@ func (d *ApplicationHistoryReaderDispatcher) invokeReadAboutCaller(args *oaAppli
 	r := &reader{buf: []byte(payload), depth: 1}
 	r.ws()
 	if _, e := r.decodeOAApplicationHistoryReaderReadAboutCallerResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *ApplicationHistoryReaderDispatcher) invokeObserveAboutCaller(h ApplicationHistoryReader, args *oaApplicationHistoryReaderObserveAboutCallerArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/reader@2", "ObserveAboutCaller", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result ApplicationLogPage
+	result, err = h.ObserveAboutCaller(args.Since, args.Cursor, args.MaxRecords, args.MaxBytes, args.WaitMs)
+	if err != nil {
+		return
+	}
+	value := oaApplicationHistoryReaderObserveAboutCallerResult{Value: result}
+	payload = Raw(encOAApplicationHistoryReaderObserveAboutCallerResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAApplicationHistoryReaderObserveAboutCallerResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *ApplicationHistoryReaderDispatcher) invokeReadMemory(h ApplicationHistoryReader, args *oaApplicationHistoryReaderReadMemoryArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/reader@2", "ReadMemory", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result ApplicationMemoryPage
+	result, err = h.ReadMemory(args.Target, args.Cursor, args.MaxRecords, args.MaxBytes, args.MemoryOnly, args.WaitMs)
+	if err != nil {
+		return
+	}
+	value := oaApplicationHistoryReaderReadMemoryResult{Value: result}
+	payload = Raw(encOAApplicationHistoryReaderReadMemoryResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAApplicationHistoryReaderReadMemoryResult(); e != nil {
 		payload = ""
 		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 		return
@@ -9205,8 +15213,26 @@ func NewApplicationHistoryObserverClient(t ApplicationHistoryObserverTransport) 
 	return &ApplicationHistoryObserverClient{transport: t}
 }
 
-type ApplicationHistoryObserverDispatcher struct{ Handler ApplicationHistoryObserver }
+type ApplicationHistoryObserverDispatcher struct {
+	Handler ApplicationHistoryObserver
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) ApplicationHistoryObserver
+}
 
+func (d *ApplicationHistoryObserverDispatcher) handler(ctx context.Context, v *oaServiceFrame) (ApplicationHistoryObserver, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *ApplicationHistoryObserverClient) WithContext(ctx context.Context) *ApplicationHistoryObserverClient {
+	return &ApplicationHistoryObserverClient{transport: withContext(c.transport, ctx)}
+}
 func (d *ApplicationHistoryObserverDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
 	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
 		return "see", true
@@ -9240,7 +15266,7 @@ func (c *ApplicationHistoryObserverClient) Observe(target ApplicationLogTarget, 
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -9313,7 +15339,16 @@ func (d *ApplicationHistoryObserverDispatcher) WriteFrame(frame []byte) error {
 		return DispatchError("unknown_method")
 	}
 }
+
+// ExchangeFrame answers one request frame outside any transport call.
 func (d *ApplicationHistoryObserverDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *ApplicationHistoryObserverDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
 	v, err := servicePayload(frame)
 	if err != nil {
 		return nil, err
@@ -9339,13 +15374,15 @@ func (d *ApplicationHistoryObserverDispatcher) ExchangeFrame(frame []byte) ([]by
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeObserve(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeObserve(h, args)
 		return serviceReply(v, payload, err)
 	default:
 		return serviceReply(v, "", DispatchError("unknown_method"))
 	}
 }
-func (d *ApplicationHistoryObserverDispatcher) invokeObserve(args *oaApplicationHistoryObserverObserveArguments) (payload Raw, err error) {
+func (d *ApplicationHistoryObserverDispatcher) invokeObserve(h ApplicationHistoryObserver, args *oaApplicationHistoryObserverObserveArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -9353,12 +15390,12 @@ func (d *ApplicationHistoryObserverDispatcher) invokeObserve(args *oaApplication
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/observer@2", "Observe", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result ApplicationLogPage
-	result, err = d.Handler.Observe(args.Target, args.Cursor, args.MaxRecords, args.MaxBytes, args.WaitMs)
+	result, err = h.Observe(args.Target, args.Cursor, args.MaxRecords, args.MaxBytes, args.WaitMs)
 	if err != nil {
 		return
 	}
@@ -9383,6 +15420,7 @@ type SourceReader interface {
 	Sources() (SourceCatalog, error)
 	Read(sourceID, cursor string, maxRecords, maxBytes int64) (SourcePage, error)
 	StartAtEnd(sourceID string) (SourcePage, error)
+	FollowSource(cursor string, waitMs int64) (SourcePage, error)
 }
 type SourceReaderTransport interface {
 	FrameExchanger
@@ -9393,8 +15431,26 @@ func NewSourceReaderClient(t SourceReaderTransport) *SourceReaderClient {
 	return &SourceReaderClient{transport: t}
 }
 
-type SourceReaderDispatcher struct{ Handler SourceReader }
+type SourceReaderDispatcher struct {
+	Handler SourceReader
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) SourceReader
+}
 
+func (d *SourceReaderDispatcher) handler(ctx context.Context, v *oaServiceFrame) (SourceReader, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *SourceReaderClient) WithContext(ctx context.Context) *SourceReaderClient {
+	return &SourceReaderClient{transport: withContext(c.transport, ctx)}
+}
 func (d *SourceReaderDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
 	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
 		return "see", true
@@ -9411,6 +15467,8 @@ func (d *SourceReaderDispatcher) RemoteMethodProfile(contract, method string) (s
 	case "Read":
 		return "local", true
 	case "StartAtEnd":
+		return "local", true
+	case "FollowSource":
 		return "local", true
 	}
 	return "local", false
@@ -9432,7 +15490,7 @@ func (c *SourceReaderClient) Sources() (result SourceCatalog, err error) {
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -9474,7 +15532,7 @@ func (c *SourceReaderClient) Read(sourceID, cursor string, maxRecords, maxBytes 
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -9516,7 +15574,7 @@ func (c *SourceReaderClient) StartAtEnd(sourceID string) (result SourcePage, err
 		return
 	}
 	var response []byte
-	response, err = c.transport.ExchangeFrame(frame)
+	response, err = exchangeTimed(c.transport, frame, v)
 	if err != nil {
 		return
 	}
@@ -9540,6 +15598,69 @@ func (c *SourceReaderClient) StartAtEnd(sourceID string) (result SourcePage, err
 	}
 	result = decoded.Value
 	return
+}
+func (c *SourceReaderClient) FollowSource(cursor string, waitMs int64) (result SourcePage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaSourceReaderFollowSourceArguments{Cursor: cursor, WaitMs: waitMs}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/source-reader@1", Method: "FollowSource", Arguments: Raw(encOASourceReaderFollowSourceArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaSourceReaderFollowSourceResult
+	decoded, err = r.decodeOASourceReaderFollowSourceResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// FollowSourcePages yields one bounded observation per request. A later range resumes
+// at the last successful cursor after an error; no call is retried inside a request.
+func (c *SourceReaderClient) FollowSourcePages(cursor string, waitMs int64) func(func(SourcePage, error) bool) {
+	return func(_observeYield func(SourcePage, error) bool) {
+		if waitMs < 0 || waitMs > 30000 {
+			var _observePage SourcePage
+			_observeYield(_observePage, &ServiceError{Code: "invalid_request", Message: "observe wait_ms is 0..30000"})
+			return
+		}
+		for {
+			_observePage, _observeErr := c.FollowSource(cursor, waitMs)
+			if _observeErr == nil {
+				cursor = _observePage.Next
+			}
+			if !_observeYield(_observePage, _observeErr) || _observeErr != nil {
+				return
+			}
+		}
+	}
 }
 
 // DescribeService is this dispatcher's service as abstraction.facade/endpoint@1 Describe lists it:
@@ -9572,7 +15693,7 @@ func (d *SourceReaderDispatcher) ServiceContract() string {
 
 // DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
 func (d *SourceReaderDispatcher) DescribeServiceDefinitionHash() string {
-	return "sha256:a28fbb840de5f3eb239c2189d2f923adce0ce0cd8722a080835ae2c9c49fce90"
+	return "sha256:6326273a07aff0439a21b08c065127afdefc0764f483f4a4591dcd3c003a011a"
 }
 func (d *SourceReaderDispatcher) WriteFrame(frame []byte) error {
 	v, err := servicePayload(frame)
@@ -9589,11 +15710,22 @@ func (d *SourceReaderDispatcher) WriteFrame(frame []byte) error {
 		return DispatchError("wrong_mode")
 	case "StartAtEnd":
 		return DispatchError("wrong_mode")
+	case "FollowSource":
+		return DispatchError("wrong_mode")
 	default:
 		return DispatchError("unknown_method")
 	}
 }
+
+// ExchangeFrame answers one request frame outside any transport call.
 func (d *SourceReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *SourceReaderDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
 	v, err := servicePayload(frame)
 	if err != nil {
 		return nil, err
@@ -9619,7 +15751,9 @@ func (d *SourceReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeSources(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeSources(h, args)
 		return serviceReply(v, payload, err)
 	case "Read":
 		r := &reader{buf: []byte(v.Arguments), depth: 1}
@@ -9632,7 +15766,9 @@ func (d *SourceReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeRead(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeRead(h, args)
 		return serviceReply(v, payload, err)
 	case "StartAtEnd":
 		r := &reader{buf: []byte(v.Arguments), depth: 1}
@@ -9645,13 +15781,30 @@ func (d *SourceReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
 		if r.pos != len(r.buf) {
 			return serviceReply(v, "", r.refuse("trailing_bytes"))
 		}
-		payload, err := d.invokeStartAtEnd(args)
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeStartAtEnd(h, args)
+		return serviceReply(v, payload, err)
+	case "FollowSource":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOASourceReaderFollowSourceArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeFollowSource(h, args)
 		return serviceReply(v, payload, err)
 	default:
 		return serviceReply(v, "", DispatchError("unknown_method"))
 	}
 }
-func (d *SourceReaderDispatcher) invokeSources(args *oaSourceReaderSourcesArguments) (payload Raw, err error) {
+func (d *SourceReaderDispatcher) invokeSources(h SourceReader, args *oaSourceReaderSourcesArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -9659,12 +15812,12 @@ func (d *SourceReaderDispatcher) invokeSources(args *oaSourceReaderSourcesArgume
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/source-reader@1", "Sources", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result SourceCatalog
-	result, err = d.Handler.Sources()
+	result, err = h.Sources()
 	if err != nil {
 		return
 	}
@@ -9684,7 +15837,7 @@ func (d *SourceReaderDispatcher) invokeSources(args *oaSourceReaderSourcesArgume
 	}
 	return
 }
-func (d *SourceReaderDispatcher) invokeRead(args *oaSourceReaderReadArguments) (payload Raw, err error) {
+func (d *SourceReaderDispatcher) invokeRead(h SourceReader, args *oaSourceReaderReadArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -9692,12 +15845,12 @@ func (d *SourceReaderDispatcher) invokeRead(args *oaSourceReaderReadArguments) (
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/source-reader@1", "Read", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result SourcePage
-	result, err = d.Handler.Read(args.SourceID, args.Cursor, args.MaxRecords, args.MaxBytes)
+	result, err = h.Read(args.SourceID, args.Cursor, args.MaxRecords, args.MaxBytes)
 	if err != nil {
 		return
 	}
@@ -9717,7 +15870,7 @@ func (d *SourceReaderDispatcher) invokeRead(args *oaSourceReaderReadArguments) (
 	}
 	return
 }
-func (d *SourceReaderDispatcher) invokeStartAtEnd(args *oaSourceReaderStartAtEndArguments) (payload Raw, err error) {
+func (d *SourceReaderDispatcher) invokeStartAtEnd(h SourceReader, args *oaSourceReaderStartAtEndArguments) (payload Raw, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			payload = ""
@@ -9725,12 +15878,12 @@ func (d *SourceReaderDispatcher) invokeStartAtEnd(args *oaSourceReaderStartAtEnd
 				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 			} else {
 				handlerPanic("abstraction.logging/source-reader@1", "StartAtEnd", p)
-				err = &ServiceError{Code: ServiceErrorCodeHandlerError, Message: "handler failed"}
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
 			}
 		}
 	}()
 	var result SourcePage
-	result, err = d.Handler.StartAtEnd(args.SourceID)
+	result, err = h.StartAtEnd(args.SourceID)
 	if err != nil {
 		return
 	}
@@ -9739,6 +15892,653 @@ func (d *SourceReaderDispatcher) invokeStartAtEnd(args *oaSourceReaderStartAtEnd
 	r := &reader{buf: []byte(payload), depth: 1}
 	r.ws()
 	if _, e := r.decodeOASourceReaderStartAtEndResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *SourceReaderDispatcher) invokeFollowSource(h SourceReader, args *oaSourceReaderFollowSourceArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/source-reader@1", "FollowSource", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result SourcePage
+	result, err = h.FollowSource(args.Cursor, args.WaitMs)
+	if err != nil {
+		return
+	}
+	value := oaSourceReaderFollowSourceResult{Value: result}
+	payload = Raw(encOASourceReaderFollowSourceResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOASourceReaderFollowSourceResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+
+type Packager interface {
+	Prepare(request PackageRequest) (PackagePreparation, error)
+	Read(id string, offset, waitMs int64) (PackageChunk, error)
+}
+type PackagerTransport interface {
+	FrameExchanger
+}
+type PackagerClient struct{ transport PackagerTransport }
+
+func NewPackagerClient(t PackagerTransport) *PackagerClient { return &PackagerClient{transport: t} }
+
+type PackagerDispatcher struct {
+	Handler Packager
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) Packager
+}
+
+func (d *PackagerDispatcher) handler(ctx context.Context, v *oaServiceFrame) (Packager, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *PackagerClient) WithContext(ctx context.Context) *PackagerClient {
+	return &PackagerClient{transport: withContext(c.transport, ctx)}
+}
+func (d *PackagerDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
+	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
+		return "see", true
+	}
+	if contract == "abstraction.facade/endpoint@2" && method == "Describe" {
+		return "see", true
+	}
+	if contract != d.ServiceContract() {
+		return "local", false
+	}
+	switch method {
+	case "Prepare":
+		return "local", true
+	case "Read":
+		return "local", true
+	}
+	return "local", false
+}
+func (c *PackagerClient) Prepare(request PackageRequest) (result PackagePreparation, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaPackagerPrepareArguments{Request: request}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/package@1", Method: "Prepare", Arguments: Raw(encOAPackagerPrepareArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaPackagerPrepareResult
+	decoded, err = r.decodeOAPackagerPrepareResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+func (c *PackagerClient) Read(id string, offset, waitMs int64) (result PackageChunk, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaPackagerReadArguments{ID: id, Offset: offset, WaitMs: waitMs}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/package@1", Method: "Read", Arguments: Raw(encOAPackagerReadArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaPackagerReadResult
+	decoded, err = r.decodeOAPackagerReadResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// DescribeService is this dispatcher's service as abstraction.facade/endpoint@1 Describe lists it:
+// ready unless its handler implements Ready() (bool, string) and reports otherwise.
+func (d *PackagerDispatcher) DescribeService() (contract string, ready bool, why string) {
+	if h, ok := d.Handler.(interface{ Ready() (bool, string) }); ok {
+		if ready, why = h.Ready(); ready {
+			why = ""
+		}
+		return "abstraction.logging/package@1", ready, why
+	}
+	return "abstraction.logging/package@1", true, ""
+}
+
+// DescribeServiceMetadata returns optional handler display facts for Describe.
+// They grant no authority and do not change service admission.
+func (d *PackagerDispatcher) DescribeServiceMetadata() (guarantees []string, capabilities map[string]string) {
+	if h, ok := d.Handler.(interface {
+		DescribeMetadata() ([]string, map[string]string)
+	}); ok {
+		return h.DescribeMetadata()
+	}
+	return nil, nil
+}
+
+// ServiceContract is the wire name ServeEndpoint routes this dispatcher's frames by.
+func (d *PackagerDispatcher) ServiceContract() string { return "abstraction.logging/package@1" }
+
+// DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
+func (d *PackagerDispatcher) DescribeServiceDefinitionHash() string {
+	return "sha256:4b09aa704f6763b1f896a842ccc2b64a74ebdd54dcaf6ec8f4a89a3726e7672b"
+}
+func (d *PackagerDispatcher) WriteFrame(frame []byte) error {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return err
+	}
+	if v.Service != "abstraction.logging/package@1" {
+		return DispatchError("unknown_service")
+	}
+	switch v.Method {
+	case "Prepare":
+		return DispatchError("wrong_mode")
+	case "Read":
+		return DispatchError("wrong_mode")
+	default:
+		return DispatchError("unknown_method")
+	}
+}
+
+// ExchangeFrame answers one request frame outside any transport call.
+func (d *PackagerDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *PackagerDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return nil, err
+	}
+	if v.Service == EndpointContract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service == EndpointV2Contract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service != "abstraction.logging/package@1" {
+		return serviceReply(v, "", DispatchError("unknown_service"))
+	}
+	switch v.Method {
+	case "Prepare":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAPackagerPrepareArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokePrepare(h, args)
+		return serviceReply(v, payload, err)
+	case "Read":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAPackagerReadArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeRead(h, args)
+		return serviceReply(v, payload, err)
+	default:
+		return serviceReply(v, "", DispatchError("unknown_method"))
+	}
+}
+func (d *PackagerDispatcher) invokePrepare(h Packager, args *oaPackagerPrepareArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/package@1", "Prepare", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result PackagePreparation
+	result, err = h.Prepare(args.Request)
+	if err != nil {
+		return
+	}
+	value := oaPackagerPrepareResult{Value: result}
+	payload = Raw(encOAPackagerPrepareResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAPackagerPrepareResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *PackagerDispatcher) invokeRead(h Packager, args *oaPackagerReadArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/package@1", "Read", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result PackageChunk
+	result, err = h.Read(args.ID, args.Offset, args.WaitMs)
+	if err != nil {
+		return
+	}
+	value := oaPackagerReadResult{Value: result}
+	payload = Raw(encOAPackagerReadResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAPackagerReadResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+
+type ViewReader interface {
+	Read(selection ViewSelection, cursor string, maxRows int64) (ViewPage, error)
+	Observe(selection ViewSelection, cursor string, maxRows, waitMs int64) (ViewPage, error)
+}
+type ViewReaderTransport interface {
+	FrameExchanger
+}
+type ViewReaderClient struct{ transport ViewReaderTransport }
+
+func NewViewReaderClient(t ViewReaderTransport) *ViewReaderClient {
+	return &ViewReaderClient{transport: t}
+}
+
+type ViewReaderDispatcher struct {
+	Handler ViewReader
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) ViewReader
+}
+
+func (d *ViewReaderDispatcher) handler(ctx context.Context, v *oaServiceFrame) (ViewReader, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *ViewReaderClient) WithContext(ctx context.Context) *ViewReaderClient {
+	return &ViewReaderClient{transport: withContext(c.transport, ctx)}
+}
+func (d *ViewReaderDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
+	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
+		return "see", true
+	}
+	if contract == "abstraction.facade/endpoint@2" && method == "Describe" {
+		return "see", true
+	}
+	if contract != d.ServiceContract() {
+		return "local", false
+	}
+	switch method {
+	case "Read":
+		return "local", true
+	case "Observe":
+		return "local", true
+	}
+	return "local", false
+}
+func (c *ViewReaderClient) Read(selection ViewSelection, cursor string, maxRows int64) (result ViewPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaViewReaderReadArguments{Selection: selection, Cursor: cursor, MaxRows: maxRows}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/view@1", Method: "Read", Arguments: Raw(encOAViewReaderReadArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaViewReaderReadResult
+	decoded, err = r.decodeOAViewReaderReadResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+func (c *ViewReaderClient) Observe(selection ViewSelection, cursor string, maxRows, waitMs int64) (result ViewPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaViewReaderObserveArguments{Selection: selection, Cursor: cursor, MaxRows: maxRows, WaitMs: waitMs}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.logging/view@1", Method: "Observe", Arguments: Raw(encOAViewReaderObserveArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaViewReaderObserveResult
+	decoded, err = r.decodeOAViewReaderObserveResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// DescribeService is this dispatcher's service as abstraction.facade/endpoint@1 Describe lists it:
+// ready unless its handler implements Ready() (bool, string) and reports otherwise.
+func (d *ViewReaderDispatcher) DescribeService() (contract string, ready bool, why string) {
+	if h, ok := d.Handler.(interface{ Ready() (bool, string) }); ok {
+		if ready, why = h.Ready(); ready {
+			why = ""
+		}
+		return "abstraction.logging/view@1", ready, why
+	}
+	return "abstraction.logging/view@1", true, ""
+}
+
+// DescribeServiceMetadata returns optional handler display facts for Describe.
+// They grant no authority and do not change service admission.
+func (d *ViewReaderDispatcher) DescribeServiceMetadata() (guarantees []string, capabilities map[string]string) {
+	if h, ok := d.Handler.(interface {
+		DescribeMetadata() ([]string, map[string]string)
+	}); ok {
+		return h.DescribeMetadata()
+	}
+	return nil, nil
+}
+
+// ServiceContract is the wire name ServeEndpoint routes this dispatcher's frames by.
+func (d *ViewReaderDispatcher) ServiceContract() string { return "abstraction.logging/view@1" }
+
+// DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
+func (d *ViewReaderDispatcher) DescribeServiceDefinitionHash() string {
+	return "sha256:a576b20096cbc997b0a47ac79eaf97161329dc7361c82b268fded5012634e087"
+}
+func (d *ViewReaderDispatcher) WriteFrame(frame []byte) error {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return err
+	}
+	if v.Service != "abstraction.logging/view@1" {
+		return DispatchError("unknown_service")
+	}
+	switch v.Method {
+	case "Read":
+		return DispatchError("wrong_mode")
+	case "Observe":
+		return DispatchError("wrong_mode")
+	default:
+		return DispatchError("unknown_method")
+	}
+}
+
+// ExchangeFrame answers one request frame outside any transport call.
+func (d *ViewReaderDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *ViewReaderDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return nil, err
+	}
+	if v.Service == EndpointContract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service == EndpointV2Contract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service != "abstraction.logging/view@1" {
+		return serviceReply(v, "", DispatchError("unknown_service"))
+	}
+	switch v.Method {
+	case "Read":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAViewReaderReadArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeRead(h, args)
+		return serviceReply(v, payload, err)
+	case "Observe":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAViewReaderObserveArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeObserve(h, args)
+		return serviceReply(v, payload, err)
+	default:
+		return serviceReply(v, "", DispatchError("unknown_method"))
+	}
+}
+func (d *ViewReaderDispatcher) invokeRead(h ViewReader, args *oaViewReaderReadArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/view@1", "Read", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result ViewPage
+	result, err = h.Read(args.Selection, args.Cursor, args.MaxRows)
+	if err != nil {
+		return
+	}
+	value := oaViewReaderReadResult{Value: result}
+	payload = Raw(encOAViewReaderReadResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAViewReaderReadResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *ViewReaderDispatcher) invokeObserve(h ViewReader, args *oaViewReaderObserveArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.logging/view@1", "Observe", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result ViewPage
+	result, err = h.Observe(args.Selection, args.Cursor, args.MaxRows, args.WaitMs)
+	if err != nil {
+		return
+	}
+	value := oaViewReaderObserveResult{Value: result}
+	payload = Raw(encOAViewReaderObserveResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAViewReaderObserveResult(); e != nil {
 		payload = ""
 		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 		return
@@ -9760,6 +16560,11 @@ func DecodeRecordAt(in []byte,depth,limit int)(*Record,int,error){r:=&reader{buf
 func EncodeRecordAt(v *Record,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encRecord(nil,v,depth);if _,_,e:=DecodeRecordAt(out,depth,64);e!=nil{panic(e)};return out}
 func EncodeRecord(v *Record)[]byte{return append(EncodeRecordAt(v,0),"\n"...)}
 func DecodeRecord(in []byte)(*Record,error){v,n,e:=DecodeRecordAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodeCrashAt(in []byte,depth,limit int)(*Crash,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeCrash();return v,r.pos,e}
+func EncodeCrashAt(v *Crash,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encCrash(nil,v,depth);if _,_,e:=DecodeCrashAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodeCrash(v *Crash)[]byte{return append(EncodeCrashAt(v,0),"\n"...)}
+func DecodeCrash(in []byte)(*Crash,error){v,n,e:=DecodeCrashAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
 
 func DecodePageAt(in []byte,depth,limit int)(*Page,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePage();return v,r.pos,e}
 func EncodePageAt(v *Page,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPage(nil,v,depth);if _,_,e:=DecodePageAt(out,depth,64);e!=nil{panic(e)};return out}
@@ -9791,6 +16596,16 @@ func EncodeApplicationLogPageAt(v *ApplicationLogPage,depth int)[]byte{if depth<
 func EncodeApplicationLogPage(v *ApplicationLogPage)[]byte{return append(EncodeApplicationLogPageAt(v,0),"\n"...)}
 func DecodeApplicationLogPage(in []byte)(*ApplicationLogPage,error){v,n,e:=DecodeApplicationLogPageAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
 
+func DecodeCompleteLogPageAt(in []byte,depth,limit int)(*CompleteLogPage,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeCompleteLogPage();return v,r.pos,e}
+func EncodeCompleteLogPageAt(v *CompleteLogPage,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encCompleteLogPage(nil,v,depth);if _,_,e:=DecodeCompleteLogPageAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodeCompleteLogPage(v *CompleteLogPage)[]byte{return append(EncodeCompleteLogPageAt(v,0),"\n"...)}
+func DecodeCompleteLogPage(in []byte)(*CompleteLogPage,error){v,n,e:=DecodeCompleteLogPageAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodeApplicationMemoryPageAt(in []byte,depth,limit int)(*ApplicationMemoryPage,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeApplicationMemoryPage();return v,r.pos,e}
+func EncodeApplicationMemoryPageAt(v *ApplicationMemoryPage,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encApplicationMemoryPage(nil,v,depth);if _,_,e:=DecodeApplicationMemoryPageAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodeApplicationMemoryPage(v *ApplicationMemoryPage)[]byte{return append(EncodeApplicationMemoryPageAt(v,0),"\n"...)}
+func DecodeApplicationMemoryPage(in []byte)(*ApplicationMemoryPage,error){v,n,e:=DecodeApplicationMemoryPageAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
 func DecodeSourceDescriptorAt(in []byte,depth,limit int)(*SourceDescriptor,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeSourceDescriptor();return v,r.pos,e}
 func EncodeSourceDescriptorAt(v *SourceDescriptor,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encSourceDescriptor(nil,v,depth);if _,_,e:=DecodeSourceDescriptorAt(out,depth,64);e!=nil{panic(e)};return out}
 func EncodeSourceDescriptor(v *SourceDescriptor)[]byte{return append(EncodeSourceDescriptorAt(v,0),"\n"...)}
@@ -9815,3 +16630,53 @@ func DecodeSourcePageAt(in []byte,depth,limit int)(*SourcePage,int,error){r:=&re
 func EncodeSourcePageAt(v *SourcePage,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encSourcePage(nil,v,depth);if _,_,e:=DecodeSourcePageAt(out,depth,64);e!=nil{panic(e)};return out}
 func EncodeSourcePage(v *SourcePage)[]byte{return append(EncodeSourcePageAt(v,0),"\n"...)}
 func DecodeSourcePage(in []byte)(*SourcePage,error){v,n,e:=DecodeSourcePageAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodeViewRowAt(in []byte,depth,limit int)(*ViewRow,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeViewRow();return v,r.pos,e}
+func EncodeViewRowAt(v *ViewRow,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encViewRow(nil,v,depth);if _,_,e:=DecodeViewRowAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodeViewRow(v *ViewRow)[]byte{return append(EncodeViewRowAt(v,0),"\n"...)}
+func DecodeViewRow(in []byte)(*ViewRow,error){v,n,e:=DecodeViewRowAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodePackageRequestAt(in []byte,depth,limit int)(*PackageRequest,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePackageRequest();return v,r.pos,e}
+func EncodePackageRequestAt(v *PackageRequest,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPackageRequest(nil,v,depth);if _,_,e:=DecodePackageRequestAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodePackageRequest(v *PackageRequest)[]byte{return append(EncodePackageRequestAt(v,0),"\n"...)}
+func DecodePackageRequest(in []byte)(*PackageRequest,error){v,n,e:=DecodePackageRequestAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodePackagePreparationAt(in []byte,depth,limit int)(*PackagePreparation,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePackagePreparation();return v,r.pos,e}
+func EncodePackagePreparationAt(v *PackagePreparation,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPackagePreparation(nil,v,depth);if _,_,e:=DecodePackagePreparationAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodePackagePreparation(v *PackagePreparation)[]byte{return append(EncodePackagePreparationAt(v,0),"\n"...)}
+func DecodePackagePreparation(in []byte)(*PackagePreparation,error){v,n,e:=DecodePackagePreparationAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodePackageChunkAt(in []byte,depth,limit int)(*PackageChunk,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePackageChunk();return v,r.pos,e}
+func EncodePackageChunkAt(v *PackageChunk,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPackageChunk(nil,v,depth);if _,_,e:=DecodePackageChunkAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodePackageChunk(v *PackageChunk)[]byte{return append(EncodePackageChunkAt(v,0),"\n"...)}
+func DecodePackageChunk(in []byte)(*PackageChunk,error){v,n,e:=DecodePackageChunkAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodePackageItemAt(in []byte,depth,limit int)(*PackageItem,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePackageItem();return v,r.pos,e}
+func EncodePackageItemAt(v *PackageItem,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPackageItem(nil,v,depth);if _,_,e:=DecodePackageItemAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodePackageItem(v *PackageItem)[]byte{return append(EncodePackageItemAt(v,0),"\n"...)}
+func DecodePackageItem(in []byte)(*PackageItem,error){v,n,e:=DecodePackageItemAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodePackageCountAt(in []byte,depth,limit int)(*PackageCount,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePackageCount();return v,r.pos,e}
+func EncodePackageCountAt(v *PackageCount,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPackageCount(nil,v,depth);if _,_,e:=DecodePackageCountAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodePackageCount(v *PackageCount)[]byte{return append(EncodePackageCountAt(v,0),"\n"...)}
+func DecodePackageCount(in []byte)(*PackageCount,error){v,n,e:=DecodePackageCountAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodePackageMemberAt(in []byte,depth,limit int)(*PackageMember,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePackageMember();return v,r.pos,e}
+func EncodePackageMemberAt(v *PackageMember,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPackageMember(nil,v,depth);if _,_,e:=DecodePackageMemberAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodePackageMember(v *PackageMember)[]byte{return append(EncodePackageMemberAt(v,0),"\n"...)}
+func DecodePackageMember(in []byte)(*PackageMember,error){v,n,e:=DecodePackageMemberAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodePackageManifestAt(in []byte,depth,limit int)(*PackageManifest,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodePackageManifest();return v,r.pos,e}
+func EncodePackageManifestAt(v *PackageManifest,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encPackageManifest(nil,v,depth);if _,_,e:=DecodePackageManifestAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodePackageManifest(v *PackageManifest)[]byte{return append(EncodePackageManifestAt(v,0),"\n"...)}
+func DecodePackageManifest(in []byte)(*PackageManifest,error){v,n,e:=DecodePackageManifestAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodeViewSelectionAt(in []byte,depth,limit int)(*ViewSelection,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeViewSelection();return v,r.pos,e}
+func EncodeViewSelectionAt(v *ViewSelection,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encViewSelection(nil,v,depth);if _,_,e:=DecodeViewSelectionAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodeViewSelection(v *ViewSelection)[]byte{return append(EncodeViewSelectionAt(v,0),"\n"...)}
+func DecodeViewSelection(in []byte)(*ViewSelection,error){v,n,e:=DecodeViewSelectionAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodeViewPageAt(in []byte,depth,limit int)(*ViewPage,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeViewPage();return v,r.pos,e}
+func EncodeViewPageAt(v *ViewPage,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encViewPage(nil,v,depth);if _,_,e:=DecodeViewPageAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodeViewPage(v *ViewPage)[]byte{return append(EncodeViewPageAt(v,0),"\n"...)}
+func DecodeViewPage(in []byte)(*ViewPage,error){v,n,e:=DecodeViewPageAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}

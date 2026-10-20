@@ -8,6 +8,13 @@
       "trait": ""
     },
     {
+      "class": "effect",
+      "contract": "abstraction.logging/crash@1",
+      "idempotency_key": "",
+      "method": "Report",
+      "trait": ""
+    },
+    {
       "class": "read",
       "contract": "abstraction.logging/reader@1",
       "idempotency_key": "",
@@ -39,7 +46,28 @@
       "class": "read",
       "contract": "abstraction.logging/reader@2",
       "idempotency_key": "",
+      "method": "ReadComplete",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.logging/reader@2",
+      "idempotency_key": "",
       "method": "ReadAboutCaller",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.logging/reader@2",
+      "idempotency_key": "",
+      "method": "ObserveAboutCaller",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.logging/reader@2",
+      "idempotency_key": "",
+      "method": "ReadMemory",
       "trait": "readonly"
     },
     {
@@ -68,6 +96,41 @@
       "contract": "abstraction.logging/source-reader@1",
       "idempotency_key": "",
       "method": "StartAtEnd",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.logging/source-reader@1",
+      "idempotency_key": "",
+      "method": "FollowSource",
+      "trait": "readonly"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.logging/package@1",
+      "idempotency_key": "",
+      "method": "Prepare",
+      "trait": ""
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.logging/package@1",
+      "idempotency_key": "",
+      "method": "Read",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.logging/view@1",
+      "idempotency_key": "",
+      "method": "Read",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.logging/view@1",
+      "idempotency_key": "",
+      "method": "Observe",
       "trait": "readonly"
     }
   ]

@@ -7,9 +7,9 @@ import (
 	"fmt"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
-	logging "github.com/openabstractions/abstraction-logging/go"
+
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
-	client "github.com/openabstractions/abstraction-logging/go/client"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	watch "github.com/openabstractions/abstraction-watch/go"
 	"os"
 	"os/user"
@@ -23,23 +23,28 @@ import (
 
 var appTestID atomic.Int64
 
-func applicationTestHost(t *testing.T, policy ApplicationHistoryPolicy) (*logging.FileSink, *client.ApplicationReader, *client.ApplicationObserver, string) {
+func applicationTestHost(t *testing.T, policy ApplicationHistoryPolicy) (*logstore.FileSink, *wire.ApplicationHistoryReaderClient, *wire.ApplicationHistoryObserverClient, string) {
 	t.Helper()
 	sink, ep, _, account := applicationTestHostAt(t, policy)
-	return sink, client.NewApplicationReader(ep), client.NewApplicationObserver(ep), account
+	return sink, wire.NewApplicationHistoryReaderClient(waitingFrameClient(ep)), wire.NewApplicationHistoryObserverClient(waitingFrameClient(ep)), account
 }
-func applicationTestHostAt(t *testing.T, policy ApplicationHistoryPolicy) (*logging.FileSink, string, *Host, string) {
+func applicationTestHostAt(t *testing.T, policy ApplicationHistoryPolicy) (*logstore.FileSink, string, *Host, string) {
 	sink, ep, host, account, _ := applicationTestHostAtPath(t, policy, filepath.Join(t.TempDir(), "rows"))
 	return sink, ep, host, account
 }
-func applicationTestHostAtPath(t *testing.T, policy ApplicationHistoryPolicy, path string) (*logging.FileSink, string, *Host, string, func()) {
+func applicationTestHostAtPath(t *testing.T, policy ApplicationHistoryPolicy, path string) (*logstore.FileSink, string, *Host, string, func()) {
 	t.Helper()
-	account, err := user.Current()
+	sink, err := logstore.OpenRetainedFileSink(path, logstore.LogsRetention{MaxUse: 8 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sink, err := logging.OpenRetainedFileSink(path, logging.LogsRetention{MaxUse: 8 << 20})
+	return applicationTestHostWithSink(t, policy, sink)
+}
+func applicationTestHostWithSink(t *testing.T, policy ApplicationHistoryPolicy, sink *logstore.FileSink) (*logstore.FileSink, string, *Host, string, func()) {
+	t.Helper()
+	account, err := user.Current()
 	if err != nil {
+		sink.Close()
 		t.Fatal(err)
 	}
 	ep := listen.Endpoint(fmt.Sprintf("app-log-%d-%d", os.Getpid(), appTestID.Add(1)))
@@ -79,8 +84,8 @@ func applicationTestHostAtPath(t *testing.T, policy ApplicationHistoryPolicy, pa
 	t.Cleanup(stop)
 	return sink, ep, h, account.Uid, stop
 }
-func appRecord(message string) logging.Record {
-	return logging.Record{Schema: 1, Time: logging.Timestamp{Time: time.Now().UTC()}, Msg: message}
+func appRecord(message string) logstore.Record {
+	return logstore.Record{Schema: 1, Time: logstore.Timestamp{Time: time.Now().UTC()}, Msg: message}
 }
 func appPermit() ApplicationHistoryPolicy {
 	return ApplicationHistoryPolicy{Fits: func(*identity.Peer, ApplicationHistoryQuery) bool { return true }, Check: func(_ context.Context, _ *identity.Peer, q ApplicationHistoryQuery) ([]bool, error) {
@@ -91,14 +96,14 @@ func appPermit() ApplicationHistoryPolicy {
 		return a, nil
 	}}
 }
-func appWrite(t *testing.T, s *logging.FileSink, account, program, message string) {
+func appWrite(t *testing.T, s *logstore.FileSink, account, program, message string) {
 	t.Helper()
 	// Match the native receiver: capture the canonical program and file key once.
-	resource, err := logging.PrepareApplicationResource(program)
+	resource, err := logstore.PrepareApplicationResource(program)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WriteAttributed(appRecord(message), logging.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey}); err != nil {
+	if err := s.WriteAttributed(appRecord(message), logstore.Emitter{Version: 1, Account: account, Program: resource.Program, Key: resource.CapturedFileKey}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -115,37 +120,59 @@ func TestApplicationHistoryExactOversizedHiddenRowsKeepCursor(t *testing.T) {
 		return permit, nil
 	}
 	s, r, _, account := applicationTestHost(t, policy)
-	e := logging.Emitter{Version: 1, Account: account, Program: hidden}
+	e := logstore.Emitter{Version: 1, Account: account, Program: hidden}
 	large := appRecord("hidden audit")
 	large.Attrs = map[string]string{"call_record": strings.Repeat("x", 200000)}
 	for i := 0; i < 7; i++ {
-		if err := s.WriteAttributedExact(large, e, logging.MaxHistoryScanBytes); err != nil {
+		if err := s.WriteAttributedExact(large, e, logstore.MaxHistoryScanBytes); err != nil {
 			t.Fatal(err)
 		}
 	}
 	appWrite(t, s, account, selected, "visible")
 	target := wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}
-	first, err := r.ReadContext(context.Background(), target, "", 1, 65536)
+	first, err := r.Read(target, "", 1, 65536)
 	if err != nil || first.Outcome != wire.HistoryPageOutcomePage || len(first.Records) != 0 || first.AtEnd || first.Next == "" {
 		t.Fatalf("hidden physical progress: %+v %v", first, err)
 	}
-	second, err := r.ReadContext(context.Background(), target, first.Next, 1, 65536)
+	second, err := r.Read(target, first.Next, 1, 65536)
 	if err != nil || second.Outcome != wire.HistoryPageOutcomePage || len(second.Records) != 1 || second.Records[0].Msg != "visible" || !second.AtEnd {
 		t.Fatalf("filtered continuation: %+v %v", second, err)
 	}
 }
 
+func TestReadCompleteRequiresOneAppAndReadBounds(t *testing.T) {
+	_, reader, _, _ := applicationTestHost(t, appPermit())
+	target := wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionOneApp, Program: filepath.Join(t.TempDir(), "app")}
+	for _, tc := range []struct {
+		name   string
+		target wire.ApplicationLogTarget
+		count  int64
+		bytes  int64
+	}{
+		{"all applications", wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, 1, 65536},
+		{"record limit", target, 257, 65536},
+		{"byte limit", target, 1, 65537},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, err := reader.ReadComplete(tc.target, logstore.EndCursor, tc.count, tc.bytes)
+			if err != nil || page.Outcome != wire.CompleteLogOutcomeInvalid || len(page.Records) != 0 || page.AtEnd || page.Next != logstore.EndCursor {
+				t.Fatalf("invalid request did not preserve the cursor: %+v %v", page, err)
+			}
+		})
+	}
+}
+
 func TestApplicationHistoryExactIncludedOversizedRowRefusesPublicBudget(t *testing.T) {
-	for _, size := range []int{200000, logging.MaxHistoryScanBytes + 1} {
+	for _, size := range []int{200000, logstore.MaxHistoryScanBytes + 1} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			s, r, _, account := applicationTestHost(t, appPermit())
-			e := logging.Emitter{Version: 1, Account: account, Program: identity.NormalizeSubjectProgram(filepath.Join(t.TempDir(), "app"))}
+			e := logstore.Emitter{Version: 1, Account: account, Program: identity.NormalizeSubjectProgram(filepath.Join(t.TempDir(), "app"))}
 			row := appRecord("audit")
 			row.Attrs = map[string]string{"call_record": strings.Repeat("x", size)}
-			if err := s.WriteAttributedExact(row, e, 2*logging.MaxHistoryScanBytes); err != nil {
+			if err := s.WriteAttributedExact(row, e, 2*logstore.MaxHistoryScanBytes); err != nil {
 				t.Fatal(err)
 			}
-			p, err := r.ReadContext(context.Background(), wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 256, 65536)
+			p, err := r.Read(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 256, 65536)
 			if err != nil || p.Outcome != wire.HistoryPageOutcomeRecordTooLarge || len(p.Records) != 0 || p.AtEnd || p.Next != "" {
 				t.Fatalf("published availability bound: %+v %v", p, err)
 			}
@@ -175,7 +202,7 @@ func TestApplicationHistoryFiltersBeforeQuotaAndChecksOneFinalBatch(t *testing.T
 	if err := s.Write(appRecord("legacy")); err != nil {
 		t.Fatal(err)
 	}
-	p, err := r.ReadContext(context.Background(), wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 1, 512)
+	p, err := r.Read(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 1, 512)
 	if err != nil || p.Outcome != wire.HistoryPageOutcomePage || len(p.Records) != 1 || p.Records[0].Msg != "selected" || !p.AtEnd || final.Load() != 1 {
 		t.Fatalf("filter/quota/snapshot: %+v %v final=%d", p, err, final.Load())
 	}
@@ -185,25 +212,25 @@ func TestApplicationHistoryEmptyProgressAndTargetBoundCursor(t *testing.T) {
 	a := filepath.Join(t.TempDir(), "a")
 	b := filepath.Join(t.TempDir(), "b")
 	s, r, _, acct := applicationTestHost(t, appPermit())
-	for i := 0; i < logging.MaxHistoryScanRows; i++ {
+	for i := 0; i < logstore.MaxHistoryScanRows; i++ {
 		appWrite(t, s, acct, b, "excluded")
 	}
 	appWrite(t, s, acct, a, "selected")
 	target := wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionOneApp, Program: a}
-	p, err := r.ReadContext(context.Background(), target, "", 1, 512)
+	p, err := r.Read(target, "", 1, 512)
 	if err != nil || p.Outcome != wire.HistoryPageOutcomePage || len(p.Records) != 0 || p.AtEnd || p.Next == "" {
 		t.Fatalf("empty progress: %+v %v", p, err)
 	}
-	next, err := r.ReadContext(context.Background(), target, p.Next, 1, 512)
+	next, err := r.Read(target, p.Next, 1, 512)
 	if err != nil || len(next.Records) != 1 || next.Records[0].Msg != "selected" || !next.AtEnd {
 		t.Fatalf("next: %+v %v", next, err)
 	}
-	gap, err := r.ReadContext(context.Background(), wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionOneApp, Program: b}, p.Next, 1, 512)
+	gap, err := r.Read(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionOneApp, Program: b}, p.Next, 1, 512)
 	if err != nil || gap.Outcome != wire.HistoryPageOutcomeGap || gap.Next != p.Next {
 		t.Fatalf("foreign selection: %+v %v", gap, err)
 	}
 	forged := p.Next[:len(p.Next)-2] + "AA"
-	gap, err = r.ReadContext(context.Background(), target, forged, 1, 512)
+	gap, err = r.Read(target, forged, 1, 512)
 	if err != nil || gap.Outcome != wire.HistoryPageOutcomeGap {
 		t.Fatalf("forged: %+v %v", gap, err)
 	}
@@ -223,7 +250,7 @@ func TestApplicationHistoryResumeRetainsCapturedAliasKey(t *testing.T) {
 	appWrite(t, s, acct, a, "one")
 	appWrite(t, s, acct, a, "two")
 	target := wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionOneApp, Program: alias}
-	p, err := r.ReadContext(context.Background(), target, "", 1, 512)
+	p, err := r.Read(target, "", 1, 512)
 	if err != nil || len(p.Records) != 1 || p.AtEnd {
 		t.Fatalf("first alias: %+v %v", p, err)
 	}
@@ -233,14 +260,14 @@ func TestApplicationHistoryResumeRetainsCapturedAliasKey(t *testing.T) {
 	if err = os.WriteFile(alias, []byte("replacement"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p, err = r.ReadContext(context.Background(), target, p.Next, 1, 512)
+	p, err = r.Read(target, p.Next, 1, 512)
 	if err != nil || len(p.Records) != 1 || p.Records[0].Msg != "two" {
 		t.Fatalf("recaptured selector: %+v %v", p, err)
 	}
 }
 
 func TestApplicationHistoryPolicyRunsOutsideSinkLockAndRevokesEmptyPage(t *testing.T) {
-	var s *logging.FileSink
+	var s *logstore.FileSink
 	var deny atomic.Bool
 	var calls atomic.Int64
 	policy := appPermit()
@@ -265,11 +292,11 @@ func TestApplicationHistoryPolicyRunsOutsideSinkLockAndRevokesEmptyPage(t *testi
 	program := filepath.Join(t.TempDir(), "app")
 	appWrite(t, s, acct, program, "selected")
 	target := wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionOneApp, Program: program}
-	p, err := r.ReadContext(context.Background(), target, "", 1, 512)
+	p, err := r.Read(target, "", 1, 512)
 	if err != nil || len(p.Records) != 1 {
 		t.Fatalf("lock held across callback: %+v %v", p, err)
 	}
-	p, err = r.ReadContext(context.Background(), target, p.Next, 1, 512)
+	p, err = r.Read(target, p.Next, 1, 512)
 	if err != nil || len(p.Records) != 0 || !p.AtEnd {
 		t.Fatalf("consume excluded callback: %+v %v", p, err)
 	}
@@ -280,7 +307,7 @@ func TestApplicationHistoryPolicyRunsOutsideSinkLockAndRevokesEmptyPage(t *testi
 	}
 	result := make(chan reply, 1)
 	go func() {
-		page, err := o.ObserveContext(context.Background(), target, p.Next, 1, 512, 250)
+		page, err := o.Observe(target, p.Next, 1, 512, 250)
 		result <- reply{page, err}
 	}()
 	deadline := time.Now().Add(time.Second)
@@ -303,11 +330,11 @@ func TestApplicationHistoryEmitterBatchCapacityAdvancesOnlyAcceptedPhysicalRows(
 	appWrite(t, s, acct, a, "one")
 	appWrite(t, s, acct, b, "two")
 	target := wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}
-	p, err := r.ReadContext(context.Background(), target, "", 256, 65536)
+	p, err := r.Read(target, "", 256, 65536)
 	if err != nil || len(p.Records) != 1 || p.AtEnd {
 		t.Fatalf("capacity first: %+v %v", p, err)
 	}
-	p, err = r.ReadContext(context.Background(), target, p.Next, 256, 65536)
+	p, err = r.Read(target, p.Next, 256, 65536)
 	if err != nil || len(p.Records) != 1 || p.Records[0].Msg != "two" || !p.AtEnd {
 		t.Fatalf("capacity next: %+v %v", p, err)
 	}
@@ -353,7 +380,7 @@ func TestApplicationSinkStampComesOnlyFromNativeReceivingPeer(t *testing.T) {
 	if err := writer.Write(wire.Record{Schema: 1, Time: time.Now().UTC().Format(time.RFC3339Nano), Msg: "forged reserved stamp", Attrs: map[string]string{"program": "forged-attribute"}, Identity: []wire.Attestation{{By: "claim", Verified: true, Exe: "forged-exe"}}}); err != nil {
 		t.Fatal(err)
 	}
-	var rows []logging.HistoryRow
+	var rows []logstore.HistoryRow
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		scan, err := s.ScanApplicationHistory("")
@@ -383,15 +410,12 @@ func TestApplicationSinkStampComesOnlyFromNativeReceivingPeer(t *testing.T) {
 
 func TestApplicationObserverDisconnectReleasesCapacity(t *testing.T) {
 	_, ep, h, _ := applicationTestHostAt(t, appPermit())
-	observer, err := client.NewApplicationObserver(ep).WithTimeout(35 * time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	observer := wire.NewApplicationHistoryObserverClient(waitingFrameClient(ep))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := observer.ObserveContext(ctx, wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 1, 512, 30000)
+		_, err := observer.WithContext(ctx).Observe(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 1, 512, 30000)
 		done <- err
 	}()
 	deadline := time.Now().Add(2 * time.Second)
@@ -402,7 +426,7 @@ func TestApplicationObserverDisconnectReleasesCapacity(t *testing.T) {
 		t.Fatal("observer did not wait")
 	}
 	cancel()
-	if err = <-done; !errors.Is(err, context.Canceled) {
+	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: %v", err)
 	}
 	deadline = time.Now().Add(2 * time.Second)

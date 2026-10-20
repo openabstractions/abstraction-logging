@@ -15,6 +15,7 @@ import (
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
 	"github.com/openabstractions/abstraction-logging/go/service"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 )
 
 // fakeRuntime is a resolver and a logging service at fixed endpoints that a
@@ -81,7 +82,7 @@ func TestBoundHandlerDeliversRecordsLoggedWhileTheRuntimeRestarts(t *testing.T) 
 	runtime.start()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	handler, err := logging.ResolveVerified(ctx, "outage", runtime.resolver, thisProgram(t))
+	handler, err := resolveExplicit(ctx, "outage", runtime.resolver, thisProgram(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestBoundHandlerDeliversRecordsLoggedWhileTheRuntimeRestarts(t *testing.T) 
 	runtime.start()
 
 	gap := receive(t, runtime.records)
-	if gap.Msg != logging.GapMessage || gap.Level != logging.LevelWarn || gap.Attrs["dropped"] != "0" ||
+	if gap.Msg != logging.GapMessage || gap.Level != logstore.LevelWarn || gap.Attrs["dropped"] != "0" ||
 		gap.Attrs["since"] == "" || gap.Attrs["until"] == "" || gap.Identity[0].Program != "outage" {
 		t.Fatalf("gap record %+v", gap)
 	}

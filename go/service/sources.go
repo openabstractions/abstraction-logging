@@ -15,6 +15,7 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
+	watch "github.com/openabstractions/abstraction-watch/go"
 )
 
 const maxSourceCursorBytes = 8192
@@ -72,6 +73,9 @@ var ErrSourcePolicyUnavailable = errors.New("logging source: policy unavailable"
 type SourceService struct {
 	seal     cipher.AEAD
 	adapters map[string]SourceAdapter
+	// follows holds the shared notification of each source whose adapter
+	// can wait on its platform (FollowSource).
+	follows map[string]*sourceFollow
 }
 
 func NewSourceService(adapters ...SourceAdapter) (*SourceService, error) {
@@ -90,7 +94,7 @@ func NewSourceService(adapters ...SourceAdapter) (*SourceService, error) {
 	if err != nil {
 		return nil, err
 	}
-	service := &SourceService{seal: seal, adapters: make(map[string]SourceAdapter, len(adapters))}
+	service := &SourceService{seal: seal, adapters: make(map[string]SourceAdapter, len(adapters)), follows: map[string]*sourceFollow{}}
 	for _, adapter := range adapters {
 		if adapter == nil {
 			return nil, errors.New("logging source: nil adapter")
@@ -103,6 +107,9 @@ func NewSourceService(adapters ...SourceAdapter) (*SourceService, error) {
 			return nil, fmt.Errorf("logging source: duplicate source id %q", id)
 		}
 		service.adapters[id] = adapter
+		if follower, ok := adapter.(sourceFollower); ok {
+			service.follows[id] = &sourceFollow{follower: follower, gate: watch.NewGate(watch.DefaultWaiters)}
+		}
 	}
 	return service, nil
 }
@@ -126,6 +133,17 @@ func (h *Host) EnableSourceReader(adapters []SourceAdapter, policy SourcePolicy)
 		return errors.New("logging service: configure source reader before Serve")
 	}
 	h.sources, h.sourcePolicy = service, policy
+	// A source's own diagnostic lines, such as a publisher whose Event Log
+	// messages cannot be formatted, go to the host operator.
+	for _, adapter := range adapters {
+		if reporting, ok := adapter.(interface{ setReport(func(error)) }); ok {
+			reporting.setReport(func(err error) {
+				if h.OnError != nil {
+					h.OnError(err)
+				}
+			})
+		}
+	}
 	return nil
 }
 
@@ -157,6 +175,10 @@ func (r *sourceReceiver) StartAtEnd(sourceID string) (wire.SourcePage, error) {
 	return r.receiver.startSourceAtEnd(sourceID)
 }
 
+func (r *sourceReceiver) FollowSource(cursor string, waitMs int64) (wire.SourcePage, error) {
+	return r.receiver.followSource(cursor, waitMs)
+}
+
 func (r *receiver) sourceReady() (bool, string) {
 	if r.sources == nil || r.sourcePolicy == nil {
 		return false, "source adapters or source policy are unavailable"
@@ -181,9 +203,14 @@ func (r *receiver) Sources() (wire.SourceCatalog, error) {
 		return wire.SourceCatalog{}, err
 	}
 	catalog := wire.SourceCatalog{Outcome: wire.SourceCatalogOutcomeCatalog, Sources: make([]wire.SourceDescriptor, 0, len(r.sources.IDs()))}
+	_, boxed := identity.BoxSubjectOf(peer)
 	for _, id := range r.sources.IDs() {
 		if err := ctx.Err(); err != nil {
 			return wire.SourceCatalog{}, err
+		}
+		if boxed {
+			catalog.Sources = append(catalog.Sources, wire.SourceDescriptor{ID: id, Availability: wire.SourceAvailabilityPermissionDenied, Limitations: []wire.SourceLimitation{}})
+			continue
 		}
 		if err := r.sourcePolicy(ctx, peer, SourceReadAction, SourceReadResource(id)); err != nil {
 			if errors.Is(err, ErrSourcePolicyUnavailable) || errors.Is(err, ErrHistoryPolicyUnavailable) || ctx.Err() != nil {
@@ -280,6 +307,11 @@ func (r *receiver) startSourceAtEnd(sourceID string) (wire.SourcePage, error) {
 }
 
 func (r *receiver) authorizeSource(peer *identity.Peer, sourceID string) wire.HistoryPageOutcome {
+	// The system's logs are an operator read: a box never reads them,
+	// whatever rule names it (box admission ruling §3, LOG-B1).
+	if _, boxed := identity.BoxSubjectOf(peer); boxed {
+		return wire.HistoryPageOutcomeForbidden
+	}
 	if err := r.sourcePolicy(r.ctx, peer, SourceReadAction, SourceReadResource(sourceID)); err != nil {
 		if errors.Is(err, ErrSourcePolicyUnavailable) || errors.Is(err, ErrHistoryPolicyUnavailable) || r.ctx != nil && r.ctx.Err() != nil {
 			return wire.HistoryPageOutcomeUnavailable
@@ -417,14 +449,8 @@ func (s *SourceService) readWith(ctx context.Context, sourceID, cursor string, m
 		if entry.Record.Schema != 1 || len(entry.Record.Identity) != 0 {
 			return refuse(wire.HistoryPageOutcomeCorrupt)
 		}
-		if _, err := wire.Decode(wire.Encode(&entry.Record)); err != nil {
-			return refuse(wire.HistoryPageOutcomeCorrupt)
-		}
-		if entry.Record.Attrs != nil {
-			entry.Record.Attrs = withoutSensitiveFields(entry.Record.Attrs)
-		}
-		record := wire.SourceRecord{SourceID: sourceID, Record: entry.Record, Producer: entry.Producer}
-		size := int64(wire.SourceRecordEncodedSize(&record))
+		record := sourceRecord(sourceID, entry)
+		size := sourceRecordSize(&record)
 		if size > maxBytes && len(result.Records) == 0 {
 			return refuse(wire.HistoryPageOutcomeRecordTooLarge)
 		}

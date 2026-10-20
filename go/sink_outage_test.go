@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	"io"
 	"log/slog"
 	"os"
@@ -25,7 +26,7 @@ import (
 type outageSink struct {
 	mu         sync.Mutex
 	down       bool
-	delivered  []Record
+	delivered  []wire.Record
 	rebinds    int
 	writeError string
 	status     string
@@ -35,7 +36,7 @@ type outageSink struct {
 	release    chan struct{}
 }
 
-func (s *outageSink) Write(r Record) error {
+func (s *outageSink) Write(r wire.Record) error {
 	s.mu.Lock()
 	if s.down {
 		s.mu.Unlock()
@@ -76,7 +77,7 @@ func (s *outageSink) Rebind(context.Context) error {
 	defer s.mu.Unlock()
 	s.rebinds++
 	if s.down {
-		return &ResolutionError{Status: resolution.ErrorStatus(s.status), Capability: "abstraction.logging",
+		return &resolution.Error{Status: resolution.ErrorStatus(s.status), Capability: "abstraction.logging",
 			Contract: "abstraction.logging/sink@1", LookedFor: "the installed runtime", Err: errors.New(s.cause)}
 	}
 	return nil
@@ -88,10 +89,10 @@ func (s *outageSink) set(down bool) {
 	s.mu.Unlock()
 }
 
-func (s *outageSink) snapshot() ([]Record, int) {
+func (s *outageSink) snapshot() ([]wire.Record, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]Record(nil), s.delivered...), s.rebinds
+	return append([]wire.Record(nil), s.delivered...), s.rebinds
 }
 
 // lockedBuffer is a writer the delivery goroutine and the test share.
@@ -319,7 +320,7 @@ func TestSinkOutageFixture(t *testing.T) {
 			}
 			gap := delivered[2]
 			want := f.Expect.Gap
-			if int(gap.Level) != want.Level || gap.Msg != want.Msg || len(gap.Identity) != 1 || gap.Identity[0].Hop != want.Hop ||
+			if int(gap.Level) != want.Level || gap.Msg != want.Msg || len(gap.Identity) != 1 || gap.Identity[0].Hop != int64(want.Hop) ||
 				gap.Identity[0].By != want.By || gap.Identity[0].Program != want.Program {
 				t.Fatalf("gap record %+v", gap)
 			}
@@ -379,7 +380,7 @@ func TestSinkOutageFixture(t *testing.T) {
 			if fmt.Sprint(transitions) != fmt.Sprint(f.Expect.Transitions) {
 				t.Fatalf("transitions %v, want %v", transitions, f.Expect.Transitions)
 			}
-			var refused *ResolutionError
+			var refused *resolution.Error
 			if !errors.As(failure, &refused) || string(refused.Status) != f.Expect.FailureStatus {
 				t.Fatalf("failure reported %T %v, want the %s resolution error", failure, failure, f.Expect.FailureStatus)
 			}
@@ -431,7 +432,7 @@ func TestAsyncSinkBurstDuringOutageDropsTheNewestAndTheGapCarriesTheCount(t *tes
 	}
 	delivered, _ := inner.snapshot()
 	if len(delivered) != 1025 || delivered[0].Msg != GapMessage || delivered[0].Attrs["dropped"] != "976" ||
-		delivered[0].Level != LevelWarn || delivered[1].Msg != "b0000" || delivered[1024].Msg != "b1023" {
+		delivered[0].Level != wire.LevelWarn || delivered[1].Msg != "b0000" || delivered[1024].Msg != "b1023" {
 		t.Fatalf("delivered %d records, gap %+v", len(delivered), delivered[0])
 	}
 	mu.Lock()
@@ -497,10 +498,10 @@ func TestAsyncSinkCloseAtTheDeadlineDuringAnOutageCountsAbandoned(t *testing.T) 
 // write_failed [LOG-S13].
 func TestFailureClassNamesTheResolutionStatusOrTimeout(t *testing.T) {
 	for err, want := range map[error]string{
-		&ResolutionError{Status: resolution.RuntimeUnavailable}: "runtime_unavailable",
-		fmt.Errorf("wrapped: %w", ErrWriteTimeout):              "timeout",
-		context.DeadlineExceeded:                                "timeout",
-		errors.New("connection reset"):                          "write_failed",
+		&resolution.Error{Status: resolution.RuntimeUnavailable}: "runtime_unavailable",
+		fmt.Errorf("wrapped: %w", ErrWriteTimeout):               "timeout",
+		context.DeadlineExceeded:                                 "timeout",
+		errors.New("connection reset"):                           "write_failed",
 	} {
 		if got := failureClass(err); got != want {
 			t.Fatalf("class of %v = %s, want %s", err, got, want)

@@ -5,6 +5,7 @@
 /** The frame transport a generated client calls: a facade binding or a connector's transport. */
 interface FrameTransport {
   exchangeFrame(frame: Uint8Array): Promise<Uint8Array>;
+  exchangeFrameTimed?(frame: Uint8Array, timedHead: Uint8Array, timedTail: Uint8Array): Promise<Uint8Array>;
   writeFrame(frame: Uint8Array): Promise<void>;
 }
 
@@ -20,8 +21,15 @@ export declare class ApplicationHistoryReaderClient {
   constructor(transport: FrameTransport);
   /** Read one or all emitting programs. Bounds are 1..256 returned records and 1..65536 encoded Record bytes; scan work is independently bounded. Empty cursor starts earliest retained history; end fixes the current physical end. One consistent Rights snapshot governs selection and concrete outgoing emitters. No fallback to account-wide reader@1 is permitted. */
   read(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<ApplicationLogPage>;
+  /** Read a single emitting program under Read's rights and bounds. Empty cursor starts the earliest retained history; end fixes the current physical end. Continue only with this method's cursor. Any withheld record of the selected program in the scanned range gives incomplete. An earlier reader@2 answers unknown_method. */
+  readComplete(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<CompleteLogPage>;
   /** Read the records this receiving runtime wrote about the proven caller's own requests, from since onward: its request records, which name a paired host by its binding name, and its application command audit. The subject is the bound caller and never an argument; records other programs wrote are excluded. Bounds, sealed cursors, gap and outcomes follow Read; the cursor also binds since. Admission is abstraction.logging/history.read on profile abstraction.logging/caller-log@1. An earlier reader@2 service answers unknown_method. */
   readAboutCaller(since: string, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<ApplicationLogPage>;
+  /** Return what ReadAboutCaller returns after cursor, waiting up to wait_ms for a record when the cursor is at the end. The bounds, caller binding and policy are ReadAboutCaller's. An earlier reader@2 answers unknown_method. */
+  observeAboutCaller(since: string, cursor: string, maxRecords: bigint, maxBytes: bigint, waitMs: bigint): Promise<ApplicationLogPage>;
+  observeAboutCallerPages(since: string, cursor: string, maxRecords: bigint, maxBytes: bigint, waitMs: bigint): AsyncIterableIterator<ApplicationLogPage>;
+  /** Read one or all emitting programs' records from the runtime's memory rings (ruling A3, 2026-11-22), every level included. memory_only true returns only records the store kept in memory alone when it admitted them. Bounds are 1..256 returned records and 1..1048576 encoded Record bytes; a page also fits one default IPC frame and may stop before max_bytes. Empty cursor starts at the oldest record held; end fixes the current end. At an empty current end the call waits up to wait_ms (0..30000) for a new record, then reads once more. Admission is application-log@1 with its per-emitter blocks, as for Read. In addition, a proven program's one-app read of its own records needs no rule, except for a shared interpreter, and the person's own log viewer, which the runtime names and which holds the reader@1 whole-history permit, reads every application's records in memory. Out-of-range bounds return invalid with the cursor preserved. A provider without memory rings returns unsupported. An earlier reader@2 service answers unknown_method. */
+  readMemory(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint, memoryOnly: boolean, waitMs: bigint): Promise<ApplicationMemoryPage>;
 }
 
 export declare const ApplicationHistoryReaderService: Readonly<{ wireName: "abstraction.logging/reader@2"; Client: typeof ApplicationHistoryReaderClient }>;
@@ -58,6 +66,24 @@ export interface ApplicationLogTarget {
   program: string;
 }
 
+// A bounded page of the runtime's memory rings (ruling A3, 2026-11-22). Records
+// come oldest first in the order the runtime admitted them. missed is true when
+// records of an application the caller may read left memory after the supplied
+// cursor and before they could be read; the page continues from the oldest
+// record still held. Empty advancing non-end pages report finite scan progress.
+// Refusals preserve the supplied cursor, contain no records and set at_end and
+// missed false. Cursors bind caller, selection, captured target, memory
+// instance and position; a runtime restart returns gap, which requires explicit
+// restart. This page stays closed within reader@2; trace queries return their
+// own struct.
+export interface ApplicationMemoryPage {
+  outcome: HistoryPageOutcome;
+  records: Record[];
+  next: string;
+  atEnd: boolean;
+  missed: boolean;
+}
+
 // One hop of the provenance chain. program is the name a party gives itself and
 // appears on the writer's self claim. exe is the executable path the attesting
 // mechanism resolved for the party it established; a receiving service's stamp
@@ -77,6 +103,50 @@ export interface Attestation {
   key: string;
   mac: string;
 }
+
+export type CompleteLogOutcome = (typeof CompleteLogOutcome)[keyof typeof CompleteLogOutcome];
+export declare const CompleteLogOutcome: Readonly<{ Page: "page"; Gap: "gap"; Unavailable: "unavailable"; Invalid: "invalid"; RecordTooLarge: "record_too_large"; Corrupt: "corrupt"; Unsupported: "unsupported"; Forbidden: "forbidden"; NotPermitted: "not_permitted"; OsAuthorizationRequired: "os_authorization_required"; OsAuthorizationPending: "os_authorization_pending"; Incomplete: "incomplete" }>;
+
+// A bounded one-program page. An incomplete result means a captured identity's
+// verdict would withhold a selected record in the scanned range. Refusals
+// preserve the supplied cursor, return no records and set at_end false.
+export interface CompleteLogPage {
+  outcome: CompleteLogOutcome;
+  records: Record[];
+  next: string;
+  atEnd: boolean;
+}
+
+// One crash as the crashing process's language reported it. kind is panic,
+// exception or fatal, an open vocabulary. stack is the language's own stack
+// text, value the panic value or the exception's type and message, thread the
+// crashing thread's name, and program the name the process gives itself, a
+// claim. The hook cuts each text to its bound on a character boundary. time is
+// when the crash happened, as the reporting process knows it; absent means at
+// the report.
+export interface Crash {
+  kind: CrashKind | (string & {});
+  stack: string;
+  value: string;
+  thread: string;
+  program: string;
+  time: string;
+}
+
+export type CrashKind = (typeof CrashKind)[keyof typeof CrashKind];
+export declare const CrashKind: Readonly<{ Panic: "panic"; Exception: "exception"; Fatal: "fatal" }>;
+
+export type CrashOutcome = (typeof CrashOutcome)[keyof typeof CrashOutcome];
+export declare const CrashOutcome: Readonly<{ Recorded: "recorded"; Unavailable: "unavailable"; Forbidden: "forbidden"; Invalid: "invalid" }>;
+
+/** Crash reports a process sends about itself. */
+export declare class CrashReporterClient {
+  constructor(transport: FrameTransport);
+  /** Report the caller's own crash. The reply confirms the service received it; the crashing process then ends as its language would. The service stamps the time and the caller's proven identity, writes one record at ERROR+4 with the crash attributes and persists the caller's records from before it (LOG-S16, LOG-S18). A repeated report writes a second record. */
+  report(crash: Crash): Promise<CrashOutcome | (string & {})>;
+}
+
+export declare const CrashReporterService: Readonly<{ wireName: "abstraction.logging/crash@1"; Client: typeof CrashReporterClient }>;
 
 export declare class DispatchError extends Error {
   constructor(code: string);
@@ -132,18 +202,130 @@ export interface HistoryUsageResult {
 export interface JsonRecords {
   Attestation: Attestation;
   Record: Record;
+  Crash: Crash;
   Page: Page;
   HistoryUsage: HistoryUsage;
   HistoryUsageResult: HistoryUsageResult;
   ApplicationLogTarget: ApplicationLogTarget;
   ApplicationLogResource: ApplicationLogResource;
   ApplicationLogPage: ApplicationLogPage;
+  CompleteLogPage: CompleteLogPage;
+  ApplicationMemoryPage: ApplicationMemoryPage;
   SourceDescriptor: SourceDescriptor;
   SourceCatalog: SourceCatalog;
   ProducerClaim: ProducerClaim;
   SourceRecord: SourceRecord;
   SourcePage: SourcePage;
+  ViewRow: ViewRow;
+  PackageRequest: PackageRequest;
+  PackagePreparation: PackagePreparation;
+  PackageChunk: PackageChunk;
+  PackageItem: PackageItem;
+  PackageCount: PackageCount;
+  PackageMember: PackageMember;
+  PackageManifest: PackageManifest;
+  ViewSelection: ViewSelection;
+  ViewPage: ViewPage;
 }
+
+// data carries bytes from offset, at most package_chunk_bytes, and eof is true
+// when offset plus their length is total. preparing: the package was still
+// being built when the wait ended, total is zero. failed: preparation ended
+// without a package, which no retry fixes. unknown: no package of this id
+// exists for this caller, including one deleted after package_kept_ms and
+// another caller's. invalid: offset is negative or past total, or wait_ms is
+// out of range. unavailable: the package file could not be read now; a retry
+// may succeed.
+export interface PackageChunk {
+  outcome: PackageReadOutcome;
+  offset: bigint;
+  total: bigint;
+  data: Uint8Array;
+  eof: boolean;
+}
+
+export interface PackageCount {
+  kind: string;
+  count: bigint;
+}
+
+// One requested program or native source: included with count records, refused
+// under rights with no content, or unavailable.
+export interface PackageItem {
+  name: string;
+  state: PackageItemState | (string & {});
+  count: bigint;
+}
+
+export type PackageItemState = (typeof PackageItemState)[keyof typeof PackageItemState];
+export declare const PackageItemState: Readonly<{ Included: "included"; Refused: "refused"; Unavailable: "unavailable" }>;
+
+// manifest.json of a debug package. counts are records by kind: records,
+// crashes, context, native. gaps name what the package could not hold.
+// redactions count replaced values by kind: secret, private, home. members hold
+// the SHA-256 of every other member.
+export interface PackageManifest {
+  format: string;
+  version: bigint;
+  since: string;
+  until: string;
+  prepared: string;
+  runtimeVersion: string;
+  os: string;
+  programs: PackageItem[];
+  sources: PackageItem[];
+  counts: PackageCount[];
+  gaps: string[];
+  redactions: PackageCount[];
+  members: PackageMember[];
+}
+
+export interface PackageMember {
+  name: string;
+  size: bigint;
+  sha256: string;
+}
+
+export type PackageOutcome = (typeof PackageOutcome)[keyof typeof PackageOutcome];
+export declare const PackageOutcome: Readonly<{ Accepted: "accepted"; Invalid: "invalid"; Busy: "busy"; Unavailable: "unavailable"; Forbidden: "forbidden" }>;
+
+// accepted carries the id that Read takes; every other outcome carries none.
+// busy: the caller already has as many packages as it may; unavailable: the
+// service cannot prepare one now; forbidden: the caller may prepare no package
+// at all, as a boxed program. A caller whose every requested item is refused
+// still gets accepted, and its manifest lists the refusals.
+export interface PackagePreparation {
+  outcome: PackageOutcome;
+  id: string;
+}
+
+export type PackageReadOutcome = (typeof PackageReadOutcome)[keyof typeof PackageReadOutcome];
+export declare const PackageReadOutcome: Readonly<{ Data: "data"; Preparing: "preparing"; Failed: "failed"; Unknown: "unknown"; Invalid: "invalid"; Unavailable: "unavailable"; Forbidden: "forbidden" }>;
+
+// programs names programs whose records the package holds; all_programs instead
+// takes every program the caller may read, with programs empty. since and until
+// bound the window, at most package_window_ms. sources names fixed native
+// source ids. private_values asks for values under keys ending .private, which
+// only the person's own log viewer receives for another program.
+export interface PackageRequest {
+  programs: string[];
+  allPrograms: boolean;
+  since: string;
+  until: string;
+  sources: string[];
+  privateValues: boolean;
+}
+
+/** Debug packages of log records, prepared by the logging service. */
+export declare class PackagerClient {
+  constructor(transport: FrameTransport);
+  /** Prepare a debug package of the request's window. The service builds it in the background and returns its id at once. all_programs selects the programs the caller may read; a named program or source the caller may not read is listed in the manifest as refused, decided from rights alone, with no content. */
+  prepare(request: PackageRequest): Promise<PackagePreparation>;
+  /** Read a prepared package from offset, at most package_chunk_bytes. While it is preparing, wait up to wait_ms (0..30000) for it, then answer once; preparing only when the wait expires. Only the program that prepared it, under the same account, reads it; any other caller gets unknown. */
+  read(id: string, offset: bigint, waitMs: bigint): Promise<PackageChunk>;
+}
+
+export declare const PackagerService: Readonly<{ wireName: "abstraction.logging/package@1"; Client: typeof PackagerClient }>;
 
 // A bounded page in provider append order. next is an opaque continuation bound
 // to this history instance. at_end means the observed end during this call;
@@ -185,7 +367,7 @@ export interface Record {
 
 export declare class Refusal extends Error {
   constructor(word: string, offset: number);
-  word: "malformed" | "bad_string" | "number_spelling" | "wrong_type" | "bad_timestamp" | "depth_exceeded" | "duplicate_field" | "unknown_field" | "missing_field" | "bad_schema" | "bad_enum" | "bad_value" | "trailing_bytes";
+  word: "malformed" | "bad_string" | "number_spelling" | "wrong_type" | "bad_timestamp" | "depth_exceeded" | "duplicate_field" | "unknown_field" | "missing_field" | "bad_schema" | "bad_enum" | "bad_binary" | "bad_value" | "trailing_bytes";
   offset: number;
 }
 
@@ -195,7 +377,7 @@ export declare class ServiceError extends Error {
 }
 
 export type ServiceErrorCode = (typeof ServiceErrorCode)[keyof typeof ServiceErrorCode];
-export declare const ServiceErrorCode: Readonly<{ HandlerError: "handler_error"; InvalidResult: "invalid_result"; UnknownVersion: "unknown_version"; UnknownService: "unknown_service"; UnknownMethod: "unknown_method"; WrongMode: "wrong_mode"; CallerUnavailable: "caller_unavailable"; IdentityRequired: "identity_required"; WrongUser: "wrong_user"; PolicyUnavailable: "policy_unavailable"; Forbidden: "forbidden" }>;
+export declare const ServiceErrorCode: Readonly<{ HandlerError: "handler_error"; InvalidResult: "invalid_result"; UnknownVersion: "unknown_version"; UnknownService: "unknown_service"; UnknownMethod: "unknown_method"; WrongMode: "wrong_mode"; Internal: "internal"; CallerUnavailable: "caller_unavailable"; IdentityRequired: "identity_required"; WrongUser: "wrong_user"; PolicyUnavailable: "policy_unavailable"; Forbidden: "forbidden" }>;
 
 /** [Sink](https://openabstractions.github.io/reference.html#concept-log.sink). A sink for structured log records across a service boundary. */
 export declare class SinkClient {
@@ -251,6 +433,9 @@ export declare class SourceReaderClient {
   read(sourceId: string, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<SourcePage>;
   /** Return an opaque baseline cursor at the source's current end without returning records. The exact source-specific right is checked before native access and rechecked before the cursor is returned. A source without a safe current-position operation returns unsupported. Use the returned cursor with Read to request entries that follow this observed end; an empty source produces a valid empty baseline. If no native entry exists at the baseline, a later retention loss before the first read may be undetectable. Cursors bind source ID and reader instance; restart or detectable retention loss returns gap. This is a cursor operation, not a watch or complete-capture guarantee. */
   startAtEnd(sourceId: string): Promise<SourcePage>;
+  /** Read's form that waits: wait at most wait_ms for entries after cursor, a cursor Read or StartAtEnd returned, and return them under Read's largest bounds. The cursor names its source; the exact source-specific right is checked before native access and rechecked after every wake. A wait that ends with none returns page with no records, at_end and the supplied cursor. A source that cannot wait on its platform answers the entries it already has, as Read does, and otherwise unsupported. An earlier source-reader@1 service answers unknown_method. */
+  followSource(cursor: string, waitMs: bigint): Promise<SourcePage>;
+  followSourcePages(cursor: string, waitMs: bigint): AsyncIterableIterator<SourcePage>;
 }
 
 export declare const SourceReaderService: Readonly<{ wireName: "abstraction.logging/source-reader@1"; Client: typeof SourceReaderClient }>;
@@ -263,6 +448,74 @@ export interface SourceRecord {
   producer: ProducerClaim | null;
 }
 
+export type ViewOutcome = (typeof ViewOutcome)[keyof typeof ViewOutcome];
+export declare const ViewOutcome: Readonly<{ Page: "page"; Invalid: "invalid"; Unavailable: "unavailable"; Forbidden: "forbidden" }>;
+
+// rows come newest first from Read and oldest first from Observe. next
+// continues Read toward older rows; Observe leaves it empty. follow is the
+// Observe cursor at the end as of this call. at_end false with fewer rows than
+// asked means the service stopped at the caller's deadline. gaps names sources
+// that may have lost or repeated rows since the cursor. refused names the
+// programs and sources the selection named and the reader may not read.
+export interface ViewPage {
+  outcome: ViewOutcome;
+  rows: ViewRow[];
+  next: string;
+  follow: string;
+  atEnd: boolean;
+  gaps: string[];
+  refused: string[];
+}
+
+/** The unified view of OA records and native operating-system logs. */
+export declare class ViewReaderClient {
+  constructor(transport: FrameTransport);
+  /** Read the selection newest first, from until or the cursor toward since. Each row is admitted under its own right: an OA record as reader@2 admits it, a native row under source:<id>. Rights are decided again on every page. An empty cursor starts at until. A cursor sealed for another caller or selection is invalid; one that no longer resolves continues from its time boundary and names the sources in gaps. */
+  read(selection: ViewSelection, cursor: string, maxRows: bigint): Promise<ViewPage>;
+  /** Return rows after the cursor, oldest first, waiting up to wait_ms for one. An empty cursor starts at the current end. The continuation is follow. A position that no longer resolves continues from the current end and names the source in gaps. */
+  observe(selection: ViewSelection, cursor: string, maxRows: bigint, waitMs: bigint): Promise<ViewPage>;
+}
+
+export declare const ViewReaderService: Readonly<{ wireName: "abstraction.logging/view@1"; Client: typeof ViewReaderClient }>;
+
+// source is oa for an OA record and the fixed source id for a native one.
+// record is the record as the reader may see it. producer holds a native row's
+// untrusted claims. tier says where the row was read: the memory rings,
+// retained history or a native source. program is the program the runtime
+// attributed an OA record to, compared by file identity; empty on a native row.
+export interface ViewRow {
+  source: string;
+  record: Record;
+  producer: ProducerClaim | null;
+  tier: ViewTier | (string & {});
+  program: string;
+}
+
+// programs names programs; empty selects every program the reader may read.
+// sources names fixed native source ids. include_oa includes OA records;
+// include_oa false with no sources is invalid. min_level keeps records at or
+// above it. text keeps rows whose message or an attribute value contains it,
+// ignoring case, matched on the values the reader receives. since and until
+// bound the window; an absent until is now.
+export interface ViewSelection {
+  programs: string[];
+  sources: string[];
+  includeOa: boolean;
+  minLevel: bigint | undefined;
+  text: string;
+  since: string;
+  until: string;
+}
+
+export type ViewTier = (typeof ViewTier)[keyof typeof ViewTier];
+export declare const ViewTier: Readonly<{ Memory: "memory"; Disk: "disk"; Native: "native" }>;
+
+export declare const crashFlushTimeoutMs: number;
+
+export declare const crashLevel: bigint;
+
+export declare const crashReportTimeoutMs: number;
+
 export declare function decode(data: Uint8Array): Record;
 
 export declare function decodeApplicationLogPage(data: Uint8Array): ApplicationLogPage;
@@ -271,11 +524,31 @@ export declare function decodeApplicationLogResource(data: Uint8Array): Applicat
 
 export declare function decodeApplicationLogTarget(data: Uint8Array): ApplicationLogTarget;
 
+export declare function decodeApplicationMemoryPage(data: Uint8Array): ApplicationMemoryPage;
+
 export declare function decodeAttestation(data: Uint8Array): Attestation;
+
+export declare function decodeCompleteLogPage(data: Uint8Array): CompleteLogPage;
+
+export declare function decodeCrash(data: Uint8Array): Crash;
 
 export declare function decodeHistoryUsage(data: Uint8Array): HistoryUsage;
 
 export declare function decodeHistoryUsageResult(data: Uint8Array): HistoryUsageResult;
+
+export declare function decodePackageChunk(data: Uint8Array): PackageChunk;
+
+export declare function decodePackageCount(data: Uint8Array): PackageCount;
+
+export declare function decodePackageItem(data: Uint8Array): PackageItem;
+
+export declare function decodePackageManifest(data: Uint8Array): PackageManifest;
+
+export declare function decodePackageMember(data: Uint8Array): PackageMember;
+
+export declare function decodePackagePreparation(data: Uint8Array): PackagePreparation;
+
+export declare function decodePackageRequest(data: Uint8Array): PackageRequest;
 
 export declare function decodePage(data: Uint8Array): Page;
 
@@ -291,7 +564,15 @@ export declare function decodeSourcePage(data: Uint8Array): SourcePage;
 
 export declare function decodeSourceRecord(data: Uint8Array): SourceRecord;
 
+export declare function decodeViewPage(data: Uint8Array): ViewPage;
+
+export declare function decodeViewRow(data: Uint8Array): ViewRow;
+
+export declare function decodeViewSelection(data: Uint8Array): ViewSelection;
+
 export declare const defaultAsyncCapacity: number;
+
+export declare const defaultCloseTimeoutMs: number;
 
 export declare const defaultInitialBackoffMs: number;
 
@@ -307,11 +588,31 @@ export declare function encodeApplicationLogResource(v: ApplicationLogResource):
 
 export declare function encodeApplicationLogTarget(v: ApplicationLogTarget): Uint8Array;
 
+export declare function encodeApplicationMemoryPage(v: ApplicationMemoryPage): Uint8Array;
+
 export declare function encodeAttestation(v: Attestation): Uint8Array;
+
+export declare function encodeCompleteLogPage(v: CompleteLogPage): Uint8Array;
+
+export declare function encodeCrash(v: Crash): Uint8Array;
 
 export declare function encodeHistoryUsage(v: HistoryUsage): Uint8Array;
 
 export declare function encodeHistoryUsageResult(v: HistoryUsageResult): Uint8Array;
+
+export declare function encodePackageChunk(v: PackageChunk): Uint8Array;
+
+export declare function encodePackageCount(v: PackageCount): Uint8Array;
+
+export declare function encodePackageItem(v: PackageItem): Uint8Array;
+
+export declare function encodePackageManifest(v: PackageManifest): Uint8Array;
+
+export declare function encodePackageMember(v: PackageMember): Uint8Array;
+
+export declare function encodePackagePreparation(v: PackagePreparation): Uint8Array;
+
+export declare function encodePackageRequest(v: PackageRequest): Uint8Array;
 
 export declare function encodePage(v: Page): Uint8Array;
 
@@ -327,6 +628,12 @@ export declare function encodeSourcePage(v: SourcePage): Uint8Array;
 
 export declare function encodeSourceRecord(v: SourceRecord): Uint8Array;
 
+export declare function encodeViewPage(v: ViewPage): Uint8Array;
+
+export declare function encodeViewRow(v: ViewRow): Uint8Array;
+
+export declare function encodeViewSelection(v: ViewSelection): Uint8Array;
+
 export declare const fromJson: <K extends keyof JsonRecords>(kind: K, data: Uint8Array) => JsonRecords[K];
 
 export declare const historyCursorWords: readonly ["end"];
@@ -335,17 +642,79 @@ export declare const historyErrorCodes: readonly ["caller_unavailable", "identit
 
 export declare const historyIdentityErrorCodes: readonly ["caller_unavailable", "identity_required", "wrong_user"];
 
+export declare const historyMaxBytes: bigint;
+
+export declare const historyMaxRecords: bigint;
+
+export declare const historyMaxWaitMs: bigint;
+
+export declare const historyMemoryMaxBytes: bigint;
+
+// Reports this process's uncaught exception through client, then ends the process
+// as Node would unless the application listens for 'uncaughtException' itself.
+export declare function installCrashHook(client: { report(crash: Crash): Promise<unknown> }, program?: string): void;
+
+export declare const levelDebug: bigint;
+
+export declare const levelError: bigint;
+
+export declare const levelInfo: bigint;
+
+export declare const levelWarn: bigint;
+
+export declare const loggingCrashContract: "abstraction.logging/crash@1";
+
+export declare const loggingObserverContract: "abstraction.logging/observer@1";
+
+export declare const loggingObserverV2Contract: "abstraction.logging/observer@2";
+
+export declare const loggingPackageContract: "abstraction.logging/package@1";
+
+export declare const loggingReaderContract: "abstraction.logging/reader@1";
+
+export declare const loggingReaderV2Contract: "abstraction.logging/reader@2";
+
+export declare const loggingSinkContract: "abstraction.logging/sink@1";
+
+export declare const loggingSourceReaderContract: "abstraction.logging/source-reader@1";
+
+export declare const loggingViewContract: "abstraction.logging/view@1";
+
+export declare const maxMessageBytes: number;
+
+export declare const nativeRecheckIntervalMs: number;
+
 export declare function newApplicationLogPage(): ApplicationLogPage;
 
 export declare function newApplicationLogResource(): ApplicationLogResource;
 
 export declare function newApplicationLogTarget(): ApplicationLogTarget;
 
+export declare function newApplicationMemoryPage(): ApplicationMemoryPage;
+
 export declare function newAttestation(): Attestation;
+
+export declare function newCompleteLogPage(): CompleteLogPage;
+
+export declare function newCrash(): Crash;
 
 export declare function newHistoryUsage(): HistoryUsage;
 
 export declare function newHistoryUsageResult(): HistoryUsageResult;
+
+export declare function newPackageChunk(): PackageChunk;
+
+export declare function newPackageCount(): PackageCount;
+
+export declare function newPackageItem(): PackageItem;
+
+export declare function newPackageManifest(): PackageManifest;
+
+export declare function newPackageMember(): PackageMember;
+
+export declare function newPackagePreparation(): PackagePreparation;
+
+export declare function newPackageRequest(): PackageRequest;
 
 export declare function newPage(): Page;
 
@@ -360,6 +729,40 @@ export declare function newSourceDescriptor(): SourceDescriptor;
 export declare function newSourcePage(): SourcePage;
 
 export declare function newSourceRecord(): SourceRecord;
+
+export declare function newViewPage(): ViewPage;
+
+export declare function newViewRow(): ViewRow;
+
+export declare function newViewSelection(): ViewSelection;
+
+export declare const packageChunkBytes: bigint;
+
+export declare const packageFormat: string;
+
+export declare const packageFormatVersion: bigint;
+
+export declare const packageKeptMs: bigint;
+
+export declare const packageWindowMs: bigint;
+
+export declare function resolveLoggingCrash(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<CrashReporterClient>;
+
+export declare function resolveLoggingObserver(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<HistoryObserverClient>;
+
+export declare function resolveLoggingObserverV2(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ApplicationHistoryObserverClient>;
+
+export declare function resolveLoggingPackage(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<PackagerClient>;
+
+export declare function resolveLoggingReader(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<HistoryReaderClient>;
+
+export declare function resolveLoggingReaderV2(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ApplicationHistoryReaderClient>;
+
+export declare function resolveLoggingSink(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<SinkClient>;
+
+export declare function resolveLoggingSourceReader(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<SourceReaderClient>;
+
+export declare function resolveLoggingView(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ViewReaderClient>;
 
 export declare const toJson: <K extends keyof JsonRecords>(kind: K, value: JsonRecords[K]) => Uint8Array;
 

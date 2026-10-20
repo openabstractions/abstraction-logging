@@ -3,19 +3,19 @@ package service
 import (
 	"context"
 	"fmt"
+	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"os"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/openabstractions/abstraction-identity/listen"
-	logging "github.com/openabstractions/abstraction-logging/go"
-	"github.com/openabstractions/abstraction-logging/go/client"
 )
 
 type blockedSink struct{ entered, release chan struct{} }
 
-func (s blockedSink) Write(logging.Record) error { close(s.entered); <-s.release; return nil }
+func (s blockedSink) Write(logstore.Record) error { close(s.entered); <-s.release; return nil }
 
 func TestAdmissionStopsBeforeProviderDrains(t *testing.T) {
 	if runtime.GOOS == "darwin" {
@@ -33,7 +33,7 @@ func TestAdmissionStopsBeforeProviderDrains(t *testing.T) {
 	done := make(chan error, 1)
 	callDone := make(chan error, 1)
 	go func() { done <- h.Serve(ctx) }()
-	go func() { callDone <- client.New(endpoint).Log(1, "blocked", nil) }()
+	go func() { callDone <- wire.NewSinkClient(frameClient(endpoint)).Write(testLogRecord(1, "blocked")) }()
 	defer func() {
 		cancel()
 		h.Close()

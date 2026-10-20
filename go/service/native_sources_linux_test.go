@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fixtureNativeRunner struct {
@@ -146,5 +148,95 @@ func TestJournalSourceKeepsPermissionFailureDistinctFromMissingCursor(t *testing
 	_, err := source.Read(context.Background(), "old", 10, 65536)
 	if !errors.Is(err, ErrSourcePermissionDenied) {
 		t.Fatalf("permission failure = %v, want ErrSourcePermissionDenied", err)
+	}
+}
+
+func TestJournalReadWindowAsksForUTCBoundsAndDirection(t *testing.T) {
+	runner := &fixtureNativeRunner{path: "/usr/bin/journalctl", outputs: map[string][]byte{}, err: map[string]error{}}
+	source := &journalSource{id: "linux/system-journal", runner: runner, path: runner.path}
+	from := time.Date(2026, 11, 23, 10, 0, 0, 1500, time.UTC)
+	to := time.Date(2026, 11, 23, 11, 0, 0, 0, time.FixedZone("x", 3600))
+	newest := []string{"--no-pager", "--quiet", "--output=json", "--utc", "--system", "--since=2026-11-23 10:00:00.000001 UTC", "--until=2026-11-23 10:00:00.000000 UTC", "--reverse", "--lines=2"}
+	if _, _, err := source.readWindow(context.Background(), from, to, true, 2); err == nil {
+		t.Fatal("accepted a window that ends before it starts")
+	}
+	to = time.Date(2026, 11, 23, 12, 0, 0, 0, time.FixedZone("x", 3600))
+	newest[6] = "--until=2026-11-23 11:00:00.000000 UTC"
+	runner.outputs[strings.Join(newest, " ")] = []byte(journalFixture("c3", time.Date(2026, 11, 23, 10, 59, 0, 0, time.UTC).UnixMicro(), "three") + "\n" +
+		journalFixture("c2", time.Date(2026, 11, 23, 10, 30, 0, 0, time.UTC).UnixMicro(), "two") + "\n")
+	entries, _, err := source.readWindow(context.Background(), from, to, true, 2)
+	if err != nil || len(entries) != 2 || entries[0].Record.Msg != "three" || entries[1].Record.Msg != "two" {
+		t.Fatalf("newest first %+v, %v (calls %v)", entries, err, runner.args)
+	}
+	oldest := append(append([]string(nil), newest[:7]...), "--lines=+5")
+	runner.outputs[strings.Join(oldest, " ")] = []byte(journalFixture("c0", time.Date(2026, 11, 23, 10, 0, 0, 1000, time.UTC).UnixMicro(), "before") + "\n" +
+		journalFixture("c2", time.Date(2026, 11, 23, 10, 30, 0, 0, time.UTC).UnixMicro(), "two") + "\n" + `{"__CURSOR":"c3","__REAL`)
+	runner.err[strings.Join(oldest, " ")] = errNativeOutputLimit
+	entries, _, err = source.readWindow(context.Background(), from, to, false, 5)
+	if err != nil || len(entries) != 1 || entries[0].Record.Msg != "two" {
+		t.Fatalf("oldest first from a cut page %+v, %v (calls %v)", entries, err, runner.args)
+	}
+	runner.err[strings.Join(oldest, " ")] = fmt.Errorf("journalctl: exit status 1: Permission denied")
+	if _, _, err := source.readWindow(context.Background(), from, to, false, 5); !errors.Is(err, ErrSourcePermissionDenied) {
+		t.Fatalf("denial %v", err)
+	}
+}
+
+// TestJournalReadWindowFindsALoggedEntry writes one entry through logger(1)
+// and reads it back from the system journal by window, in both directions.
+func TestJournalReadWindowFindsALoggedEntry(t *testing.T) {
+	source := nativePlatformSourceAdapters(execNativeCommandRunner{})["linux/system-journal"].(*journalSource)
+	if _, err := source.Describe(context.Background()); err != nil {
+		t.Skipf("journalctl unavailable: %v", err)
+	}
+	if _, err := os.Stat("/usr/bin/logger"); err != nil {
+		t.Skip("logger unavailable")
+	}
+	tag := fmt.Sprintf("oatestlognative%d", time.Now().UnixNano())
+	from := time.Now().Add(-time.Minute)
+	if out, err := exec.Command("/usr/bin/logger", "-t", tag, "window entry "+tag).CombinedOutput(); err != nil {
+		t.Skipf("logger: %v %s", err, out)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	find := func(entries []SourceEntry) int {
+		for i, entry := range entries {
+			if entry.Record.Attrs["SYSLOG_IDENTIFIER"] == tag {
+				return i
+			}
+		}
+		return -1
+	}
+	for attempt := 0; ; attempt++ {
+		entries, _, err := source.readWindow(ctx, from, time.Now().Add(time.Minute), true, 10000)
+		if errors.Is(err, ErrSourcePermissionDenied) {
+			t.Skipf("system journal not readable: %v", err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := find(entries); i >= 0 {
+			if entries[i].Record.Msg != "window entry "+tag {
+				t.Fatalf("entry %+v", entries[i])
+			}
+			break
+		}
+		if attempt == 50 {
+			t.Fatalf("logged entry not found in %d entries", len(entries))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	entries, _, err := source.readWindow(ctx, from, time.Now().Add(time.Minute), false, 10000)
+	if err != nil || find(entries) < 0 {
+		t.Fatalf("oldest-first window: %d entries, %v", len(entries), err)
+	}
+	for i := 1; i < len(entries); i++ {
+		if entries[i].Record.Time < entries[i-1].Record.Time && len(entries[i].Record.Time) == len(entries[i-1].Record.Time) {
+			t.Fatalf("oldest-first window out of order at %d", i)
+		}
+	}
+	early, _, err := source.readWindow(ctx, from.Add(-time.Hour), from.Add(-59*time.Minute), true, 100)
+	if err != nil || find(early) >= 0 {
+		t.Fatalf("earlier window: %v", err)
 	}
 }

@@ -2,15 +2,26 @@
 
 package service
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+)
 
-func nativePlatformSourceAdapters(nativeCommandRunner) map[string]SourceAdapter {
-	// macOS unified logging has no portable durable cursor. This build keeps
-	// the stable source ID visible as unsupported until an entitled native
-	// adapter can provide tested source-instance and gap behavior.
-	return nil
+// nativePlatformSourceAdapters reads the unified log through /usr/bin/log
+// (oslog.go).
+func nativePlatformSourceAdapters(runner nativeCommandRunner) map[string]SourceAdapter {
+	return map[string]SourceAdapter{oslogSourceID: newOSLogSource(runner)}
 }
 
+// nativeCommandPath resolves only the system's log tool, at its fixed path.
 func nativeCommandPath(name string) (string, error) {
-	return "", fmt.Errorf("no native command adapter for macOS source %q", name)
+	if name != "log" {
+		return "", fmt.Errorf("unsupported macOS native command %q", name)
+	}
+	const path = "/usr/bin/log"
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("log unavailable at %s", path)
+	}
+	return path, nil
 }

@@ -88,4 +88,17 @@ unchanged. A read with an empty cursor seeks to `since`.
 Every row a retained sink appends carries a private sink instant; earlier
 readers ignore it.
 
+## reader@2 ReadMemory (ruling A3), 2026-11-23
+
+LOG-P11 is new. `ApplicationHistoryReader` gains `ReadMemory` and the new
+struct `ApplicationMemoryPage`, an additive reader@2 method under CONV-V1.
+Existing methods, structs and their fields are unchanged; an earlier reader@2
+answers `unknown_method`, and the Go clients then read retained history as
+before. The application-log@1 definition lists `reader@2#ReadMemory` among its
+operations. A program's own one-app reads, retained or in memory, need no
+rule (owner choice O3), except a shared interpreter's. The person's Panel,
+holding its `reader@1` whole-history rule, reads every application's memory;
+other holders of that rule, such as the CLI, do not. The runtime's kept level moves from INFO to WARN
+(LOG-S16), the design's default.
+
 Back to [CONTRACT.md](CONTRACT.md).

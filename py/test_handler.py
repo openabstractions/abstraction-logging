@@ -125,6 +125,27 @@ class HandlerTests(unittest.TestCase):
         self.assertIn("ValueError: bad archive", self.sink.records[-1].attrs["exception"])
         self.assertEqual(self.handler.counts(), HandlerCounts(7, 0, 7, 0, 0, 0, False, ""))
 
+    def test_extra_keys_arrive_as_string_attributes_flattened_to_dotted_keys(self):
+        # Ruling 2026-11-23 logging adoption 6: the bridge carries every extra=
+        # key as a string attribute [LOG-R5], a nested mapping as dotted keys
+        # [LOG-R6]; the handler's own attributes and LogRecord's stay.
+        self.log.info("indexed", extra={"component": "indexer", "files": 1024, "dry": False, "none": None,
+                                        "job": {"id": 7, "stage": {"name": "scan"}}, "logger": "spoofed"})
+        self.handler.flush()
+        attrs = self.sink.records[0].attrs
+        self.assertEqual(attrs["component"], "indexer")
+        self.assertEqual((attrs["files"], attrs["dry"], attrs["none"]), ("1024", "false", ""))
+        self.assertEqual((attrs["job.id"], attrs["job.stage.name"]), ("7", "scan"))
+        self.assertNotIn("job", attrs)
+        self.assertEqual(attrs["logger"], self.log.name)
+        for standard in ("levelno", "pathname", "msg", "args", "created", "process", "threadName"):
+            self.assertNotIn(standard, attrs)
+        self.assertTrue(all(isinstance(v, str) for v in attrs.values()))
+        rec.decode(rec.encode(self.sink.records[0]))
+        cut = to_record(self.log.makeRecord(self.log.name, logging.INFO, __file__, 1, "m", None, None,
+                                            extra={"blob": "y" * 10}), max_message_bytes=4)
+        self.assertEqual((cut.attrs["blob"], cut.attrs["blob.truncated"]), ("yyyy", "true"))
+
     def test_transport_logging_inside_write_does_not_recurse(self):
         self.log.info("one")
         self.handler.flush()
@@ -270,7 +291,7 @@ class HandlerTests(unittest.TestCase):
             status = "runtime_unavailable"
 
         class Machine:
-            def resolve_log(self, *, scope):
+            def resolve_logging_sink(self, *, scope):
                 refusals.append(scope)
                 if len(refusals) == 2:
                     raise ResolutionError("service resolution: runtime_unavailable")
@@ -304,7 +325,7 @@ class HandlerTests(unittest.TestCase):
 
     def test_resolved_handler_raises_the_resolution_error_and_makes_no_handler(self):
         class NoRuntime:
-            def resolve_log(self, *, scope):
+            def resolve_logging_sink(self, *, scope):
                 raise RuntimeError("service resolution: runtime_unavailable")
         before = threading.active_count()
         with self.assertRaises(RuntimeError):
@@ -315,11 +336,11 @@ class HandlerTests(unittest.TestCase):
         record = logging.LogRecord("fixture", logging.INFO, __file__, 1, "\u00e9" * 20000, None, None)
         converted = to_record(record)
         self.assertLessEqual(len(converted.msg.encode("utf-8")), DEFAULT_MAX_MESSAGE_BYTES)
-        self.assertEqual(converted.attrs["truncated"], "true")
+        self.assertEqual(converted.attrs["logging.truncated"], "true")
         surrogate = logging.LogRecord("fixture", logging.INFO, __file__, 1, "bad \udc80 byte", None, None)
         rec.encode(to_record(surrogate))
         short = to_record(logging.LogRecord("fixture", logging.INFO, __file__, 1, "x" * 10, None, None), max_message_bytes=4)
-        self.assertEqual((short.msg, short.attrs["truncated"]), ("xxxx", "true"))
+        self.assertEqual((short.msg, short.attrs["logging.truncated"]), ("xxxx", "true"))
 
     def test_level_scale(self):
         self.assertEqual([service_level(n) for n in (0, 5, 10, 15, 20, 25, 30, 40, 50, 55)], [-8, -6, -4, -2, 0, 2, 4, 8, 12, 14])

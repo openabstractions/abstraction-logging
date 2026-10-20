@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -10,6 +12,21 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <cstdlib>
+#include <exception>
+#include <memory>
+#include <mutex>
+#include <typeinfo>
+#if defined(__has_include)
+#if __has_include(<version>)
+#include <version>
+#endif
+#endif
+#if defined(__cpp_lib_stacktrace) && !defined(ABSTRACTION_NO_STACKTRACE)
+#include <stacktrace>
+#endif
+
+namespace abstraction { namespace ipc { namespace detail { struct GeneratedFrameCall; } } }
 
 namespace abstraction::logging {
 
@@ -24,6 +41,17 @@ public:
     const char* word;
     std::size_t offset;
 };
+
+inline const std::vector<std::string> kCrashKindNames = {"panic", "exception", "fatal"};
+inline constexpr std::string_view kCrashKindPanic = "panic";
+inline constexpr std::string_view kCrashKindException = "exception";
+inline constexpr std::string_view kCrashKindFatal = "fatal";
+
+inline const std::vector<std::string> kCrashOutcomeNames = {"recorded", "unavailable", "forbidden", "invalid"};
+inline constexpr std::string_view kCrashOutcomeRecorded = "recorded";
+inline constexpr std::string_view kCrashOutcomeUnavailable = "unavailable";
+inline constexpr std::string_view kCrashOutcomeForbidden = "forbidden";
+inline constexpr std::string_view kCrashOutcomeInvalid = "invalid";
 
 enum class PageOutcome : std::int32_t {
     Page = 1,
@@ -192,6 +220,65 @@ inline constexpr bool operator!=(std::string_view name, ApplicationLogSelection 
 
 inline const std::vector<std::string> kApplicationLogSelectionNames = {"one_app", "all_apps"};
 
+enum class CompleteLogOutcome : std::int32_t {
+    Page = 1,
+    Gap = 2,
+    Unavailable = 3,
+    Invalid = 4,
+    RecordTooLarge = 5,
+    Corrupt = 6,
+    Unsupported = 7,
+    Forbidden = 8,
+    NotPermitted = 9,
+    OsAuthorizationRequired = 10,
+    OsAuthorizationPending = 11,
+    Incomplete = 12,
+};
+
+// The member's name on the wire; empty for a value that names no member.
+inline constexpr std::string_view wire_name(CompleteLogOutcome value) {
+    switch (value) {
+        case CompleteLogOutcome::Page: return "page";
+        case CompleteLogOutcome::Gap: return "gap";
+        case CompleteLogOutcome::Unavailable: return "unavailable";
+        case CompleteLogOutcome::Invalid: return "invalid";
+        case CompleteLogOutcome::RecordTooLarge: return "record_too_large";
+        case CompleteLogOutcome::Corrupt: return "corrupt";
+        case CompleteLogOutcome::Unsupported: return "unsupported";
+        case CompleteLogOutcome::Forbidden: return "forbidden";
+        case CompleteLogOutcome::NotPermitted: return "not_permitted";
+        case CompleteLogOutcome::OsAuthorizationRequired: return "os_authorization_required";
+        case CompleteLogOutcome::OsAuthorizationPending: return "os_authorization_pending";
+        case CompleteLogOutcome::Incomplete: return "incomplete";
+    }
+    return {};
+}
+
+// The member a wire name spells; empty for a name this vocabulary refuses.
+inline std::optional<CompleteLogOutcome> parse_complete_log_outcome(std::string_view name) {
+    if (name == "page") return CompleteLogOutcome::Page;
+    if (name == "gap") return CompleteLogOutcome::Gap;
+    if (name == "unavailable") return CompleteLogOutcome::Unavailable;
+    if (name == "invalid") return CompleteLogOutcome::Invalid;
+    if (name == "record_too_large") return CompleteLogOutcome::RecordTooLarge;
+    if (name == "corrupt") return CompleteLogOutcome::Corrupt;
+    if (name == "unsupported") return CompleteLogOutcome::Unsupported;
+    if (name == "forbidden") return CompleteLogOutcome::Forbidden;
+    if (name == "not_permitted") return CompleteLogOutcome::NotPermitted;
+    if (name == "os_authorization_required") return CompleteLogOutcome::OsAuthorizationRequired;
+    if (name == "os_authorization_pending") return CompleteLogOutcome::OsAuthorizationPending;
+    if (name == "incomplete") return CompleteLogOutcome::Incomplete;
+    return std::nullopt;
+}
+
+// A member equals its wire name, so code holding the contract's word compares directly.
+inline constexpr bool operator==(CompleteLogOutcome value, std::string_view name) { return wire_name(value) == name; }
+inline constexpr bool operator!=(CompleteLogOutcome value, std::string_view name) { return wire_name(value) != name; }
+inline constexpr bool operator==(std::string_view name, CompleteLogOutcome value) { return wire_name(value) == name; }
+inline constexpr bool operator!=(std::string_view name, CompleteLogOutcome value) { return wire_name(value) != name; }
+
+inline const std::vector<std::string> kCompleteLogOutcomeNames = {"page", "gap", "unavailable", "invalid", "record_too_large", "corrupt", "unsupported", "forbidden", "not_permitted", "os_authorization_required", "os_authorization_pending", "incomplete"};
+
 enum class SourceAvailability : std::int32_t {
     Available = 1,
     PermissionDenied = 2,
@@ -272,13 +359,141 @@ inline constexpr bool operator!=(std::string_view name, SourceCatalogOutcome val
 
 inline const std::vector<std::string> kSourceCatalogOutcomeNames = {"catalog", "forbidden", "not_permitted", "unavailable", "invalid"};
 
-inline const std::vector<std::string> kServiceErrorCodeNames = {"handler_error", "invalid_result", "unknown_version", "unknown_service", "unknown_method", "wrong_mode", "caller_unavailable", "identity_required", "wrong_user", "policy_unavailable", "forbidden"};
+inline const std::vector<std::string> kViewTierNames = {"memory", "disk", "native"};
+inline constexpr std::string_view kViewTierMemory = "memory";
+inline constexpr std::string_view kViewTierDisk = "disk";
+inline constexpr std::string_view kViewTierNative = "native";
+
+enum class PackageOutcome : std::int32_t {
+    Accepted = 1,
+    Invalid = 2,
+    Busy = 3,
+    Unavailable = 4,
+    Forbidden = 5,
+};
+
+// The member's name on the wire; empty for a value that names no member.
+inline constexpr std::string_view wire_name(PackageOutcome value) {
+    switch (value) {
+        case PackageOutcome::Accepted: return "accepted";
+        case PackageOutcome::Invalid: return "invalid";
+        case PackageOutcome::Busy: return "busy";
+        case PackageOutcome::Unavailable: return "unavailable";
+        case PackageOutcome::Forbidden: return "forbidden";
+    }
+    return {};
+}
+
+// The member a wire name spells; empty for a name this vocabulary refuses.
+inline std::optional<PackageOutcome> parse_package_outcome(std::string_view name) {
+    if (name == "accepted") return PackageOutcome::Accepted;
+    if (name == "invalid") return PackageOutcome::Invalid;
+    if (name == "busy") return PackageOutcome::Busy;
+    if (name == "unavailable") return PackageOutcome::Unavailable;
+    if (name == "forbidden") return PackageOutcome::Forbidden;
+    return std::nullopt;
+}
+
+// A member equals its wire name, so code holding the contract's word compares directly.
+inline constexpr bool operator==(PackageOutcome value, std::string_view name) { return wire_name(value) == name; }
+inline constexpr bool operator!=(PackageOutcome value, std::string_view name) { return wire_name(value) != name; }
+inline constexpr bool operator==(std::string_view name, PackageOutcome value) { return wire_name(value) == name; }
+inline constexpr bool operator!=(std::string_view name, PackageOutcome value) { return wire_name(value) != name; }
+
+inline const std::vector<std::string> kPackageOutcomeNames = {"accepted", "invalid", "busy", "unavailable", "forbidden"};
+
+enum class PackageReadOutcome : std::int32_t {
+    Data = 1,
+    Preparing = 2,
+    Failed = 3,
+    Unknown = 4,
+    Invalid = 5,
+    Unavailable = 6,
+    Forbidden = 7,
+};
+
+// The member's name on the wire; empty for a value that names no member.
+inline constexpr std::string_view wire_name(PackageReadOutcome value) {
+    switch (value) {
+        case PackageReadOutcome::Data: return "data";
+        case PackageReadOutcome::Preparing: return "preparing";
+        case PackageReadOutcome::Failed: return "failed";
+        case PackageReadOutcome::Unknown: return "unknown";
+        case PackageReadOutcome::Invalid: return "invalid";
+        case PackageReadOutcome::Unavailable: return "unavailable";
+        case PackageReadOutcome::Forbidden: return "forbidden";
+    }
+    return {};
+}
+
+// The member a wire name spells; empty for a name this vocabulary refuses.
+inline std::optional<PackageReadOutcome> parse_package_read_outcome(std::string_view name) {
+    if (name == "data") return PackageReadOutcome::Data;
+    if (name == "preparing") return PackageReadOutcome::Preparing;
+    if (name == "failed") return PackageReadOutcome::Failed;
+    if (name == "unknown") return PackageReadOutcome::Unknown;
+    if (name == "invalid") return PackageReadOutcome::Invalid;
+    if (name == "unavailable") return PackageReadOutcome::Unavailable;
+    if (name == "forbidden") return PackageReadOutcome::Forbidden;
+    return std::nullopt;
+}
+
+// A member equals its wire name, so code holding the contract's word compares directly.
+inline constexpr bool operator==(PackageReadOutcome value, std::string_view name) { return wire_name(value) == name; }
+inline constexpr bool operator!=(PackageReadOutcome value, std::string_view name) { return wire_name(value) != name; }
+inline constexpr bool operator==(std::string_view name, PackageReadOutcome value) { return wire_name(value) == name; }
+inline constexpr bool operator!=(std::string_view name, PackageReadOutcome value) { return wire_name(value) != name; }
+
+inline const std::vector<std::string> kPackageReadOutcomeNames = {"data", "preparing", "failed", "unknown", "invalid", "unavailable", "forbidden"};
+
+inline const std::vector<std::string> kPackageItemStateNames = {"included", "refused", "unavailable"};
+inline constexpr std::string_view kPackageItemStateIncluded = "included";
+inline constexpr std::string_view kPackageItemStateRefused = "refused";
+inline constexpr std::string_view kPackageItemStateUnavailable = "unavailable";
+
+enum class ViewOutcome : std::int32_t {
+    Page = 1,
+    Invalid = 2,
+    Unavailable = 3,
+    Forbidden = 4,
+};
+
+// The member's name on the wire; empty for a value that names no member.
+inline constexpr std::string_view wire_name(ViewOutcome value) {
+    switch (value) {
+        case ViewOutcome::Page: return "page";
+        case ViewOutcome::Invalid: return "invalid";
+        case ViewOutcome::Unavailable: return "unavailable";
+        case ViewOutcome::Forbidden: return "forbidden";
+    }
+    return {};
+}
+
+// The member a wire name spells; empty for a name this vocabulary refuses.
+inline std::optional<ViewOutcome> parse_view_outcome(std::string_view name) {
+    if (name == "page") return ViewOutcome::Page;
+    if (name == "invalid") return ViewOutcome::Invalid;
+    if (name == "unavailable") return ViewOutcome::Unavailable;
+    if (name == "forbidden") return ViewOutcome::Forbidden;
+    return std::nullopt;
+}
+
+// A member equals its wire name, so code holding the contract's word compares directly.
+inline constexpr bool operator==(ViewOutcome value, std::string_view name) { return wire_name(value) == name; }
+inline constexpr bool operator!=(ViewOutcome value, std::string_view name) { return wire_name(value) != name; }
+inline constexpr bool operator==(std::string_view name, ViewOutcome value) { return wire_name(value) == name; }
+inline constexpr bool operator!=(std::string_view name, ViewOutcome value) { return wire_name(value) != name; }
+
+inline const std::vector<std::string> kViewOutcomeNames = {"page", "invalid", "unavailable", "forbidden"};
+
+inline const std::vector<std::string> kServiceErrorCodeNames = {"handler_error", "invalid_result", "unknown_version", "unknown_service", "unknown_method", "wrong_mode", "internal", "caller_unavailable", "identity_required", "wrong_user", "policy_unavailable", "forbidden"};
 inline constexpr std::string_view kServiceErrorCodeHandlerError = "handler_error";
 inline constexpr std::string_view kServiceErrorCodeInvalidResult = "invalid_result";
 inline constexpr std::string_view kServiceErrorCodeUnknownVersion = "unknown_version";
 inline constexpr std::string_view kServiceErrorCodeUnknownService = "unknown_service";
 inline constexpr std::string_view kServiceErrorCodeUnknownMethod = "unknown_method";
 inline constexpr std::string_view kServiceErrorCodeWrongMode = "wrong_mode";
+inline constexpr std::string_view kServiceErrorCodeInternal = "internal";
 inline constexpr std::string_view kServiceErrorCodeCallerUnavailable = "caller_unavailable";
 inline constexpr std::string_view kServiceErrorCodeIdentityRequired = "identity_required";
 inline constexpr std::string_view kServiceErrorCodeWrongUser = "wrong_user";
@@ -470,15 +685,53 @@ inline constexpr std::int32_t kDefaultMaxBackoffMs = 5000;
 
 inline constexpr std::int32_t kDefaultWriteTimeoutMs = 5000;
 
+inline constexpr std::int32_t kDefaultCloseTimeoutMs = 5000;
+
+inline constexpr std::int32_t kMaxMessageBytes = 16384;
+
+inline constexpr std::int32_t kNativeRecheckIntervalMs = 30000;
+
+inline constexpr std::int64_t kHistoryMaxRecords = 256LL;
+
+inline constexpr std::int64_t kHistoryMaxBytes = 65536LL;
+
+inline constexpr std::int64_t kHistoryMemoryMaxBytes = 1048576LL;
+
+inline constexpr std::int64_t kHistoryMaxWaitMs = 30000LL;
+
 inline constexpr std::int32_t kWriterBackoffJitterPercent = 20;
 
 inline constexpr std::string_view kWriterGapMessage{"records dropped while the sink was unreachable", 46};
+
+inline constexpr std::int64_t kLevelDebug = -4LL;
+
+inline constexpr std::int64_t kLevelInfo = 0LL;
+
+inline constexpr std::int64_t kLevelWarn = 4LL;
+
+inline constexpr std::int64_t kLevelError = 8LL;
+
+inline constexpr std::int64_t kCrashLevel = 12LL;
+
+inline constexpr std::int32_t kCrashFlushTimeoutMs = 2000;
+
+inline constexpr std::int32_t kCrashReportTimeoutMs = 2000;
 
 inline const std::vector<std::string> kHistoryErrorCodes = {"caller_unavailable", "identity_required", "wrong_user", "policy_unavailable", "forbidden"};
 
 inline const std::vector<std::string> kHistoryCursorWords = {"end"};
 
 inline const std::vector<std::string> kHistoryIdentityErrorCodes = {"caller_unavailable", "identity_required", "wrong_user"};
+
+inline constexpr std::string_view kPackageFormat{"oa-debug-package", 16};
+
+inline constexpr std::int64_t kPackageFormatVersion = 1LL;
+
+inline constexpr std::int64_t kPackageChunkBytes = 65536LL;
+
+inline constexpr std::int64_t kPackageWindowMs = 604800000LL;
+
+inline constexpr std::int64_t kPackageKeptMs = 3600000LL;
 
 // One hop of the provenance chain. program is the name a party gives itself and
 // appears on the writer's self claim. exe is the executable path the attesting
@@ -509,6 +762,22 @@ struct Record {
     std::vector<Attestation> identity;
     std::string job;
     std::map<std::string, std::string> attrs;
+};
+
+// One crash as the crashing process's language reported it. kind is panic,
+// exception or fatal, an open vocabulary. stack is the language's own stack
+// text, value the panic value or the exception's type and message, thread the
+// crashing thread's name, and program the name the process gives itself, a
+// claim. The hook cuts each text to its bound on a character boundary. time is
+// when the crash happened, as the reporting process knows it; absent means at
+// the report.
+struct Crash {
+    std::string kind;
+    std::string stack;
+    std::string value;
+    std::string thread;
+    std::string program;
+    std::string time;
 };
 
 // A bounded page in provider append order. next is an opaque continuation bound
@@ -571,6 +840,34 @@ struct ApplicationLogPage {
     bool at_end = false;
 };
 
+// A bounded one-program page. An incomplete result means a captured identity's
+// verdict would withhold a selected record in the scanned range. Refusals
+// preserve the supplied cursor, return no records and set at_end false.
+struct CompleteLogPage {
+    CompleteLogOutcome outcome{};
+    std::vector<Record> records;
+    std::string next;
+    bool at_end = false;
+};
+
+// A bounded page of the runtime's memory rings (ruling A3, 2026-11-22). Records
+// come oldest first in the order the runtime admitted them. missed is true when
+// records of an application the caller may read left memory after the supplied
+// cursor and before they could be read; the page continues from the oldest
+// record still held. Empty advancing non-end pages report finite scan progress.
+// Refusals preserve the supplied cursor, contain no records and set at_end and
+// missed false. Cursors bind caller, selection, captured target, memory
+// instance and position; a runtime restart returns gap, which requires explicit
+// restart. This page stays closed within reader@2; trace queries return their
+// own struct.
+struct ApplicationMemoryPage {
+    HistoryPageOutcome outcome{};
+    std::vector<Record> records;
+    std::string next;
+    bool at_end = false;
+    bool missed = false;
+};
+
 // A fixed source identifier and current access status. available means the
 // native API can be queried under the granted scope; it does not promise
 // complete capture. limitations states known platform constraints. An empty
@@ -616,6 +913,130 @@ struct SourcePage {
     std::vector<SourceRecord> records;
     std::string next;
     bool at_end = false;
+};
+
+// source is oa for an OA record and the fixed source id for a native one.
+// record is the record as the reader may see it. producer holds a native row's
+// untrusted claims. tier says where the row was read: the memory rings,
+// retained history or a native source. program is the program the runtime
+// attributed an OA record to, compared by file identity; empty on a native row.
+struct ViewRow {
+    std::string source;
+    Record record;
+    std::optional<ProducerClaim> producer;
+    std::string tier;
+    std::string program;
+};
+
+// programs names programs whose records the package holds; all_programs instead
+// takes every program the caller may read, with programs empty. since and until
+// bound the window, at most package_window_ms. sources names fixed native
+// source ids. private_values asks for values under keys ending .private, which
+// only the person's own log viewer receives for another program.
+struct PackageRequest {
+    std::vector<std::string> programs;
+    bool all_programs = false;
+    std::string since;
+    std::string until;
+    std::vector<std::string> sources;
+    bool private_values = false;
+};
+
+// accepted carries the id that Read takes; every other outcome carries none.
+// busy: the caller already has as many packages as it may; unavailable: the
+// service cannot prepare one now; forbidden: the caller may prepare no package
+// at all, as a boxed program. A caller whose every requested item is refused
+// still gets accepted, and its manifest lists the refusals.
+struct PackagePreparation {
+    PackageOutcome outcome{};
+    std::string id;
+};
+
+// data carries bytes from offset, at most package_chunk_bytes, and eof is true
+// when offset plus their length is total. preparing: the package was still
+// being built when the wait ended, total is zero. failed: preparation ended
+// without a package, which no retry fixes. unknown: no package of this id
+// exists for this caller, including one deleted after package_kept_ms and
+// another caller's. invalid: offset is negative or past total, or wait_ms is
+// out of range. unavailable: the package file could not be read now; a retry
+// may succeed.
+struct PackageChunk {
+    PackageReadOutcome outcome{};
+    std::int64_t offset = 0;
+    std::int64_t total = 0;
+    std::vector<std::uint8_t> data;
+    bool eof = false;
+};
+
+// One requested program or native source: included with count records, refused
+// under rights with no content, or unavailable.
+struct PackageItem {
+    std::string name;
+    std::string state;
+    std::int64_t count = 0;
+};
+
+struct PackageCount {
+    std::string kind;
+    std::int64_t count = 0;
+};
+
+struct PackageMember {
+    std::string name;
+    std::int64_t size = 0;
+    std::string sha256;
+};
+
+// manifest.json of a debug package. counts are records by kind: records,
+// crashes, context, native. gaps name what the package could not hold.
+// redactions count replaced values by kind: secret, private, home. members hold
+// the SHA-256 of every other member.
+struct PackageManifest {
+    std::string format;
+    std::int64_t version = 0;
+    std::string since;
+    std::string until;
+    std::string prepared;
+    std::string runtime_version;
+    std::string os;
+    std::vector<PackageItem> programs;
+    std::vector<PackageItem> sources;
+    std::vector<PackageCount> counts;
+    std::vector<std::string> gaps;
+    std::vector<PackageCount> redactions;
+    std::vector<PackageMember> members;
+};
+
+// programs names programs; empty selects every program the reader may read.
+// sources names fixed native source ids. include_oa includes OA records;
+// include_oa false with no sources is invalid. min_level keeps records at or
+// above it. text keeps rows whose message or an attribute value contains it,
+// ignoring case, matched on the values the reader receives. since and until
+// bound the window; an absent until is now.
+struct ViewSelection {
+    std::vector<std::string> programs;
+    std::vector<std::string> sources;
+    bool include_oa = false;
+    std::optional<std::int64_t> min_level;
+    std::string text;
+    std::string since;
+    std::string until;
+};
+
+// rows come newest first from Read and oldest first from Observe. next
+// continues Read toward older rows; Observe leaves it empty. follow is the
+// Observe cursor at the end as of this call. at_end false with fewer rows than
+// asked means the service stopped at the caller's deadline. gaps names sources
+// that may have lost or repeated rows since the cursor. refused names the
+// programs and sources the selection named and the reader may not read.
+struct ViewPage {
+    ViewOutcome outcome{};
+    std::vector<ViewRow> rows;
+    std::string next;
+    std::string follow;
+    bool at_end = false;
+    std::vector<std::string> gaps;
+    std::vector<std::string> refused;
 };
 
 // The one refusal record every OA service carries beside a refusing outcome
@@ -824,6 +1245,9 @@ inline void enc_list(std::string& out, const std::vector<T>& v, int depth,
     out += ']';
 }
 
+inline std::string encode_binary(const std::vector<std::uint8_t>&);
+inline std::vector<std::uint8_t> decode_binary(const std::string&);
+
 struct CompactEncodedCounter {
     std::size_t start, pos, count = 0;
     bool quoted = false, escaped = false;
@@ -845,6 +1269,10 @@ struct CompactEncodedCounter {
 
 struct OASinkWriteArguments {
     Record record;
+};
+
+struct OACrashReporterReportArguments {
+    Crash crash;
 };
 
 struct OAHistoryReaderUsageArguments {
@@ -870,11 +1298,35 @@ struct OAApplicationHistoryReaderReadArguments {
     std::int64_t max_bytes = 0;
 };
 
+struct OAApplicationHistoryReaderReadCompleteArguments {
+    ApplicationLogTarget target;
+    std::string cursor;
+    std::int64_t max_records = 0;
+    std::int64_t max_bytes = 0;
+};
+
 struct OAApplicationHistoryReaderReadAboutCallerArguments {
     std::string since;
     std::string cursor;
     std::int64_t max_records = 0;
     std::int64_t max_bytes = 0;
+};
+
+struct OAApplicationHistoryReaderObserveAboutCallerArguments {
+    std::string since;
+    std::string cursor;
+    std::int64_t max_records = 0;
+    std::int64_t max_bytes = 0;
+    std::int64_t wait_ms = 0;
+};
+
+struct OAApplicationHistoryReaderReadMemoryArguments {
+    ApplicationLogTarget target;
+    std::string cursor;
+    std::int64_t max_records = 0;
+    std::int64_t max_bytes = 0;
+    bool memory_only = false;
+    std::int64_t wait_ms = 0;
 };
 
 struct OAApplicationHistoryObserverObserveArguments {
@@ -899,11 +1351,40 @@ struct OASourceReaderStartAtEndArguments {
     std::string source_id;
 };
 
+struct OASourceReaderFollowSourceArguments {
+    std::string cursor;
+    std::int64_t wait_ms = 0;
+};
+
+struct OAPackagerPrepareArguments {
+    PackageRequest request;
+};
+
+struct OAPackagerReadArguments {
+    std::string id;
+    std::int64_t offset = 0;
+    std::int64_t wait_ms = 0;
+};
+
+struct OAViewReaderReadArguments {
+    ViewSelection selection;
+    std::string cursor;
+    std::int64_t max_rows = 0;
+};
+
+struct OAViewReaderObserveArguments {
+    ViewSelection selection;
+    std::string cursor;
+    std::int64_t max_rows = 0;
+    std::int64_t wait_ms = 0;
+};
+
 struct OAServiceFrame {
     std::int32_t version = 0;
     std::string service;
     std::string method;
     Raw arguments;
+    std::optional<std::int64_t> timeout_ms;
 };
 
 struct OAServiceReply {
@@ -917,6 +1398,10 @@ struct OAServiceReply {
 struct OAServiceError {
     std::string code;
     std::string message;
+};
+
+struct OACrashReporterReportResult {
+    std::string value;
 };
 
 struct OAHistoryReaderUsageResult {
@@ -935,8 +1420,20 @@ struct OAApplicationHistoryReaderReadResult {
     ApplicationLogPage value;
 };
 
+struct OAApplicationHistoryReaderReadCompleteResult {
+    CompleteLogPage value;
+};
+
 struct OAApplicationHistoryReaderReadAboutCallerResult {
     ApplicationLogPage value;
+};
+
+struct OAApplicationHistoryReaderObserveAboutCallerResult {
+    ApplicationLogPage value;
+};
+
+struct OAApplicationHistoryReaderReadMemoryResult {
+    ApplicationMemoryPage value;
 };
 
 struct OAApplicationHistoryObserverObserveResult {
@@ -954,46 +1451,97 @@ struct OASourceReaderReadResult {
 struct OASourceReaderStartAtEndResult {
     SourcePage value;
 };
+
+struct OASourceReaderFollowSourceResult {
+    SourcePage value;
+};
+
+struct OAPackagerPrepareResult {
+    PackagePreparation value;
+};
+
+struct OAPackagerReadResult {
+    PackageChunk value;
+};
+
+struct OAViewReaderReadResult {
+    ViewPage value;
+};
+
+struct OAViewReaderObserveResult {
+    ViewPage value;
+};
 inline void enc_attestation(std::string&, const Attestation&, int);
 inline void enc_record(std::string&, const Record&, int);
+inline void enc_crash(std::string&, const Crash&, int);
 inline void enc_page(std::string&, const Page&, int);
 inline void enc_history_usage(std::string&, const HistoryUsage&, int);
 inline void enc_history_usage_result(std::string&, const HistoryUsageResult&, int);
 inline void enc_application_log_target(std::string&, const ApplicationLogTarget&, int);
 inline void enc_application_log_resource(std::string&, const ApplicationLogResource&, int);
 inline void enc_application_log_page(std::string&, const ApplicationLogPage&, int);
+inline void enc_complete_log_page(std::string&, const CompleteLogPage&, int);
+inline void enc_application_memory_page(std::string&, const ApplicationMemoryPage&, int);
 inline void enc_source_descriptor(std::string&, const SourceDescriptor&, int);
 inline void enc_source_catalog(std::string&, const SourceCatalog&, int);
 inline void enc_producer_claim(std::string&, const ProducerClaim&, int);
 inline void enc_source_record(std::string&, const SourceRecord&, int);
 inline void enc_source_page(std::string&, const SourcePage&, int);
+inline void enc_view_row(std::string&, const ViewRow&, int);
+inline void enc_package_request(std::string&, const PackageRequest&, int);
+inline void enc_package_preparation(std::string&, const PackagePreparation&, int);
+inline void enc_package_chunk(std::string&, const PackageChunk&, int);
+inline void enc_package_item(std::string&, const PackageItem&, int);
+inline void enc_package_count(std::string&, const PackageCount&, int);
+inline void enc_package_member(std::string&, const PackageMember&, int);
+inline void enc_package_manifest(std::string&, const PackageManifest&, int);
+inline void enc_view_selection(std::string&, const ViewSelection&, int);
+inline void enc_view_page(std::string&, const ViewPage&, int);
 inline void enc_endpoint_refusal_detail(std::string&, const EndpointRefusalDetail&, int);
 inline void enc_endpoint_producer_check(std::string&, const EndpointProducerCheck&, int);
 inline void enc_endpoint_service_state(std::string&, const EndpointServiceState&, int);
 inline void enc_endpoint_description(std::string&, const EndpointDescription&, int);
 inline void enc_endpoint_description_result(std::string&, const EndpointDescriptionResult&, int);
 inline void enc_oa_sink_write_arguments(std::string&, const OASinkWriteArguments&, int);
+inline void enc_oa_crash_reporter_report_arguments(std::string&, const OACrashReporterReportArguments&, int);
 inline void enc_oa_history_reader_usage_arguments(std::string&, const OAHistoryReaderUsageArguments&, int);
 inline void enc_oa_history_reader_read_arguments(std::string&, const OAHistoryReaderReadArguments&, int);
 inline void enc_oa_history_observer_observe_arguments(std::string&, const OAHistoryObserverObserveArguments&, int);
 inline void enc_oa_application_history_reader_read_arguments(std::string&, const OAApplicationHistoryReaderReadArguments&, int);
+inline void enc_oa_application_history_reader_read_complete_arguments(std::string&, const OAApplicationHistoryReaderReadCompleteArguments&, int);
 inline void enc_oa_application_history_reader_read_about_caller_arguments(std::string&, const OAApplicationHistoryReaderReadAboutCallerArguments&, int);
+inline void enc_oa_application_history_reader_observe_about_caller_arguments(std::string&, const OAApplicationHistoryReaderObserveAboutCallerArguments&, int);
+inline void enc_oa_application_history_reader_read_memory_arguments(std::string&, const OAApplicationHistoryReaderReadMemoryArguments&, int);
 inline void enc_oa_application_history_observer_observe_arguments(std::string&, const OAApplicationHistoryObserverObserveArguments&, int);
 inline void enc_oa_source_reader_sources_arguments(std::string&, const OASourceReaderSourcesArguments&, int);
 inline void enc_oa_source_reader_read_arguments(std::string&, const OASourceReaderReadArguments&, int);
 inline void enc_oa_source_reader_start_at_end_arguments(std::string&, const OASourceReaderStartAtEndArguments&, int);
+inline void enc_oa_source_reader_follow_source_arguments(std::string&, const OASourceReaderFollowSourceArguments&, int);
+inline void enc_oa_packager_prepare_arguments(std::string&, const OAPackagerPrepareArguments&, int);
+inline void enc_oa_packager_read_arguments(std::string&, const OAPackagerReadArguments&, int);
+inline void enc_oa_view_reader_read_arguments(std::string&, const OAViewReaderReadArguments&, int);
+inline void enc_oa_view_reader_observe_arguments(std::string&, const OAViewReaderObserveArguments&, int);
 inline void enc_oa_service_frame(std::string&, const OAServiceFrame&, int);
 inline void enc_oa_service_reply(std::string&, const OAServiceReply&, int);
 inline void enc_oa_service_error(std::string&, const OAServiceError&, int);
+inline void enc_oa_crash_reporter_report_result(std::string&, const OACrashReporterReportResult&, int);
 inline void enc_oa_history_reader_usage_result(std::string&, const OAHistoryReaderUsageResult&, int);
 inline void enc_oa_history_reader_read_result(std::string&, const OAHistoryReaderReadResult&, int);
 inline void enc_oa_history_observer_observe_result(std::string&, const OAHistoryObserverObserveResult&, int);
 inline void enc_oa_application_history_reader_read_result(std::string&, const OAApplicationHistoryReaderReadResult&, int);
+inline void enc_oa_application_history_reader_read_complete_result(std::string&, const OAApplicationHistoryReaderReadCompleteResult&, int);
 inline void enc_oa_application_history_reader_read_about_caller_result(std::string&, const OAApplicationHistoryReaderReadAboutCallerResult&, int);
+inline void enc_oa_application_history_reader_observe_about_caller_result(std::string&, const OAApplicationHistoryReaderObserveAboutCallerResult&, int);
+inline void enc_oa_application_history_reader_read_memory_result(std::string&, const OAApplicationHistoryReaderReadMemoryResult&, int);
 inline void enc_oa_application_history_observer_observe_result(std::string&, const OAApplicationHistoryObserverObserveResult&, int);
 inline void enc_oa_source_reader_sources_result(std::string&, const OASourceReaderSourcesResult&, int);
 inline void enc_oa_source_reader_read_result(std::string&, const OASourceReaderReadResult&, int);
 inline void enc_oa_source_reader_start_at_end_result(std::string&, const OASourceReaderStartAtEndResult&, int);
+inline void enc_oa_source_reader_follow_source_result(std::string&, const OASourceReaderFollowSourceResult&, int);
+inline void enc_oa_packager_prepare_result(std::string&, const OAPackagerPrepareResult&, int);
+inline void enc_oa_packager_read_result(std::string&, const OAPackagerReadResult&, int);
+inline void enc_oa_view_reader_read_result(std::string&, const OAViewReaderReadResult&, int);
+inline void enc_oa_view_reader_observe_result(std::string&, const OAViewReaderObserveResult&, int);
 
 inline void enc_attestation(std::string& out, const Attestation& v, int depth) {
     out += '{';
@@ -1134,6 +1682,60 @@ inline void enc_record(std::string& out, const Record& v, int depth) {
         esc(out, "attrs");
         out += ": ";
         strmap(out, v.attrs, depth + 1);
+    }
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_crash(std::string& out, const Crash& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.stack.size()); n > 262144ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.value.size()); n > 16384ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.thread.size()); n > 256ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.program.size()); n > 256ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "kind");
+    out += ": ";
+    esc(out, v.kind);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "stack");
+    out += ": ";
+    esc(out, v.stack);
+    if (!v.value.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "value");
+        out += ": ";
+        esc(out, v.value);
+    }
+    if (!v.thread.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "thread");
+        out += ": ";
+        esc(out, v.thread);
+    }
+    if (!v.program.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "program");
+        out += ": ";
+        esc(out, v.program);
+    }
+    if (!v.time.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "time");
+        out += ": ";
+        esc(out, write_timestamp(v.time));
     }
     out += '\n';
     pad(out, depth);
@@ -1307,6 +1909,78 @@ inline void enc_application_log_page(std::string& out, const ApplicationLogPage&
     out += '}';
 }
 
+inline void enc_complete_log_page(std::string& out, const CompleteLogPage& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.records.size()); n > 256ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.next.size()); n > 131072ULL) throw Refusal("bad_value",0);
+    if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "outcome");
+    out += ": ";
+    esc(out, std::string(wire_name(v.outcome)));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "records");
+    out += ": ";
+    enc_list<Record>(out, v.records, depth + 1, enc_record);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "next");
+    out += ": ";
+    esc(out, v.next);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "at_end");
+    out += ": ";
+    out += v.at_end ? "true" : "false";
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_application_memory_page(std::string& out, const ApplicationMemoryPage& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.records.size()); n > 256ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.next.size()); n > 131072ULL) throw Refusal("bad_value",0);
+    if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "outcome");
+    out += ": ";
+    esc(out, std::string(wire_name(v.outcome)));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "records");
+    out += ": ";
+    enc_list<Record>(out, v.records, depth + 1, enc_record);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "next");
+    out += ": ";
+    esc(out, v.next);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "at_end");
+    out += ": ";
+    out += v.at_end ? "true" : "false";
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "missed");
+    out += ": ";
+    out += v.missed ? "true" : "false";
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_source_descriptor(std::string& out, const SourceDescriptor& v, int depth) {
     if (wire_name(v.availability).empty()) throw Refusal("bad_enum", 0);
     out += '{';
@@ -1472,6 +2146,447 @@ inline void enc_source_page(std::string& out, const SourcePage& v, int depth) {
     esc(out, "at_end");
     out += ": ";
     out += v.at_end ? "true" : "false";
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_view_row(std::string& out, const ViewRow& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.source.size()); n < 1ULL || n > 128ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.program.size()); n > 1024ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "source");
+    out += ": ";
+    esc(out, v.source);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "record");
+    out += ": ";
+    enc_record(out, v.record, depth + 1);
+    if (v.producer.has_value()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "producer");
+        out += ": ";
+        enc_producer_claim(out, *v.producer, depth + 1);
+    }
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "tier");
+    out += ": ";
+    esc(out, v.tier);
+    if (!v.program.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "program");
+        out += ": ";
+        esc(out, v.program);
+    }
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_package_request(std::string& out, const PackageRequest& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.programs.size()); n > 32ULL) throw Refusal("bad_value",0);
+    for (const auto& oaElement : v.programs) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 4096ULL) throw Refusal("bad_value",0);
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.sources.size()); n > 8ULL) throw Refusal("bad_value",0);
+    for (const auto& oaElement : v.sources) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) throw Refusal("bad_value",0);
+    }
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "programs");
+    out += ": ";
+    strs(out, v.programs, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "all_programs");
+    out += ": ";
+    out += v.all_programs ? "true" : "false";
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "since");
+    out += ": ";
+    esc(out, write_timestamp(v.since));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "until");
+    out += ": ";
+    esc(out, write_timestamp(v.until));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "sources");
+    out += ": ";
+    strs(out, v.sources, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "private_values");
+    out += ": ";
+    out += v.private_values ? "true" : "false";
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_package_preparation(std::string& out, const PackagePreparation& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.id.size()); n > 64ULL) throw Refusal("bad_value",0);
+    if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "outcome");
+    out += ": ";
+    esc(out, std::string(wire_name(v.outcome)));
+    if (!v.id.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "id");
+        out += ": ";
+        esc(out, v.id);
+    }
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_package_chunk(std::string& out, const PackageChunk& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.data.size()); n > 65536ULL) throw Refusal("bad_value",0);
+    if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "outcome");
+    out += ": ";
+    esc(out, std::string(wire_name(v.outcome)));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "offset");
+    out += ": ";
+    num(out, v.offset);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "total");
+    out += ": ";
+    num(out, v.total);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "data");
+    out += ": ";
+    esc(out, encode_binary(v.data));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "eof");
+    out += ": ";
+    out += v.eof ? "true" : "false";
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_package_item(std::string& out, const PackageItem& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.name.size()); n < 1ULL || n > 4096ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "name");
+    out += ": ";
+    esc(out, v.name);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "state");
+    out += ": ";
+    esc(out, v.state);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "count");
+    out += ": ";
+    num(out, v.count);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_package_count(std::string& out, const PackageCount& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.kind.size()); n < 1ULL || n > 64ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "kind");
+    out += ": ";
+    esc(out, v.kind);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "count");
+    out += ": ";
+    num(out, v.count);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_package_member(std::string& out, const PackageMember& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.name.size()); n < 1ULL || n > 64ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.sha256.size()); n < 64ULL || n > 64ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "name");
+    out += ": ";
+    esc(out, v.name);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "size");
+    out += ": ";
+    num(out, v.size);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "sha256");
+    out += ": ";
+    esc(out, v.sha256);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_package_manifest(std::string& out, const PackageManifest& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.format.size()); n < 1ULL || n > 64ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.runtime_version.size()); n > 256ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.os.size()); n > 64ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.programs.size()); n > 128ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.sources.size()); n > 8ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.counts.size()); n > 16ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.gaps.size()); n > 32ULL) throw Refusal("bad_value",0);
+    for (const auto& oaElement : v.gaps) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) throw Refusal("bad_value",0);
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.redactions.size()); n > 16ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.members.size()); n > 258ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "format");
+    out += ": ";
+    esc(out, v.format);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "version");
+    out += ": ";
+    num(out, v.version);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "since");
+    out += ": ";
+    esc(out, write_timestamp(v.since));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "until");
+    out += ": ";
+    esc(out, write_timestamp(v.until));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "prepared");
+    out += ": ";
+    esc(out, write_timestamp(v.prepared));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "runtime_version");
+    out += ": ";
+    esc(out, v.runtime_version);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "os");
+    out += ": ";
+    esc(out, v.os);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "programs");
+    out += ": ";
+    enc_list<PackageItem>(out, v.programs, depth + 1, enc_package_item);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "sources");
+    out += ": ";
+    enc_list<PackageItem>(out, v.sources, depth + 1, enc_package_item);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "counts");
+    out += ": ";
+    enc_list<PackageCount>(out, v.counts, depth + 1, enc_package_count);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "gaps");
+    out += ": ";
+    strs(out, v.gaps, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "redactions");
+    out += ": ";
+    enc_list<PackageCount>(out, v.redactions, depth + 1, enc_package_count);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "members");
+    out += ": ";
+    enc_list<PackageMember>(out, v.members, depth + 1, enc_package_member);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_view_selection(std::string& out, const ViewSelection& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.programs.size()); n > 64ULL) throw Refusal("bad_value",0);
+    for (const auto& oaElement : v.programs) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 1024ULL) throw Refusal("bad_value",0);
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.sources.size()); n > 8ULL) throw Refusal("bad_value",0);
+    for (const auto& oaElement : v.sources) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) throw Refusal("bad_value",0);
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.text.size()); n != 0 && (n < 1ULL || n > 256ULL)) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "programs");
+    out += ": ";
+    strs(out, v.programs, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "sources");
+    out += ": ";
+    strs(out, v.sources, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "include_oa");
+    out += ": ";
+    out += v.include_oa ? "true" : "false";
+    if (v.min_level.has_value()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "min_level");
+        out += ": ";
+        num(out, *v.min_level);
+    }
+    if (!v.text.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "text");
+        out += ": ";
+        esc(out, v.text);
+    }
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "since");
+    out += ": ";
+    esc(out, write_timestamp(v.since));
+    if (!v.until.empty()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "until");
+        out += ": ";
+        esc(out, write_timestamp(v.until));
+    }
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_view_page(std::string& out, const ViewPage& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.rows.size()); n > 256ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.next.size()); n > 32768ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.follow.size()); n > 32768ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.gaps.size()); n > 16ULL) throw Refusal("bad_value",0);
+    for (const auto& oaElement : v.gaps) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) throw Refusal("bad_value",0);
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.refused.size()); n > 72ULL) throw Refusal("bad_value",0);
+    for (const auto& oaElement : v.refused) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 1024ULL) throw Refusal("bad_value",0);
+    }
+    if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "outcome");
+    out += ": ";
+    esc(out, std::string(wire_name(v.outcome)));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "rows");
+    out += ": ";
+    enc_list<ViewRow>(out, v.rows, depth + 1, enc_view_row);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "next");
+    out += ": ";
+    esc(out, v.next);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "follow");
+    out += ": ";
+    esc(out, v.follow);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "at_end");
+    out += ": ";
+    out += v.at_end ? "true" : "false";
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "gaps");
+    out += ": ";
+    strs(out, v.gaps, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "refused");
+    out += ": ";
+    strs(out, v.refused, depth + 1);
     out += '\n';
     pad(out, depth);
     out += '}';
@@ -1744,6 +2859,18 @@ inline void enc_oa_sink_write_arguments(std::string& out, const OASinkWriteArgum
     out += '}';
 }
 
+inline void enc_oa_crash_reporter_report_arguments(std::string& out, const OACrashReporterReportArguments& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "crash");
+    out += ": ";
+    enc_crash(out, v.crash, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_oa_history_reader_usage_arguments(std::string& out, const OAHistoryReaderUsageArguments& v, int depth) {
     (void)v;
     (void)depth;
@@ -1835,6 +2962,37 @@ inline void enc_oa_application_history_reader_read_arguments(std::string& out, c
     out += '}';
 }
 
+inline void enc_oa_application_history_reader_read_complete_arguments(std::string& out, const OAApplicationHistoryReaderReadCompleteArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "target");
+    out += ": ";
+    enc_application_log_target(out, v.target, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "cursor");
+    out += ": ";
+    esc(out, v.cursor);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_records");
+    out += ": ";
+    num(out, v.max_records);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_bytes");
+    out += ": ";
+    num(out, v.max_bytes);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_oa_application_history_reader_read_about_caller_arguments(std::string& out, const OAApplicationHistoryReaderReadAboutCallerArguments& v, int depth) {
     if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) throw Refusal("bad_value",0);
     out += '{';
@@ -1861,6 +3019,87 @@ inline void enc_oa_application_history_reader_read_about_caller_arguments(std::s
     esc(out, "max_bytes");
     out += ": ";
     num(out, v.max_bytes);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_application_history_reader_observe_about_caller_arguments(std::string& out, const OAApplicationHistoryReaderObserveAboutCallerArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) throw Refusal("bad_value",0);
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "since");
+    out += ": ";
+    esc(out, write_timestamp(v.since));
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "cursor");
+    out += ": ";
+    esc(out, v.cursor);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_records");
+    out += ": ";
+    num(out, v.max_records);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_bytes");
+    out += ": ";
+    num(out, v.max_bytes);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "wait_ms");
+    out += ": ";
+    num(out, v.wait_ms);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_application_history_reader_read_memory_arguments(std::string& out, const OAApplicationHistoryReaderReadMemoryArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "target");
+    out += ": ";
+    enc_application_log_target(out, v.target, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "cursor");
+    out += ": ";
+    esc(out, v.cursor);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_records");
+    out += ": ";
+    num(out, v.max_records);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_bytes");
+    out += ": ";
+    num(out, v.max_bytes);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "memory_only");
+    out += ": ";
+    out += v.memory_only ? "true" : "false";
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "wait_ms");
+    out += ": ";
+    num(out, v.wait_ms);
     out += '\n';
     pad(out, depth);
     out += '}';
@@ -1951,6 +3190,123 @@ inline void enc_oa_source_reader_start_at_end_arguments(std::string& out, const 
     out += '}';
 }
 
+inline void enc_oa_source_reader_follow_source_arguments(std::string& out, const OASourceReaderFollowSourceArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n < 1ULL || n > 4096ULL) throw Refusal("bad_value",0);
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "cursor");
+    out += ": ";
+    esc(out, v.cursor);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "wait_ms");
+    out += ": ";
+    num(out, v.wait_ms);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_packager_prepare_arguments(std::string& out, const OAPackagerPrepareArguments& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "request");
+    out += ": ";
+    enc_package_request(out, v.request, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_packager_read_arguments(std::string& out, const OAPackagerReadArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.id.size()); n < 1ULL || n > 64ULL) throw Refusal("bad_value",0);
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "id");
+    out += ": ";
+    esc(out, v.id);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "offset");
+    out += ": ";
+    num(out, v.offset);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "wait_ms");
+    out += ": ";
+    num(out, v.wait_ms);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_view_reader_read_arguments(std::string& out, const OAViewReaderReadArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 32768ULL) throw Refusal("bad_value",0);
+    if (v.max_rows < 1LL || v.max_rows > 256LL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "selection");
+    out += ": ";
+    enc_view_selection(out, v.selection, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "cursor");
+    out += ": ";
+    esc(out, v.cursor);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_rows");
+    out += ": ";
+    num(out, v.max_rows);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_view_reader_observe_arguments(std::string& out, const OAViewReaderObserveArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 32768ULL) throw Refusal("bad_value",0);
+    if (v.max_rows < 1LL || v.max_rows > 256LL) throw Refusal("bad_value",0);
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "selection");
+    out += ": ";
+    enc_view_selection(out, v.selection, depth + 1);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "cursor");
+    out += ": ";
+    esc(out, v.cursor);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "max_rows");
+    out += ": ";
+    num(out, v.max_rows);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "wait_ms");
+    out += ": ";
+    num(out, v.wait_ms);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_oa_service_frame(std::string& out, const OAServiceFrame& v, int depth) {
     out += '{';
     out += '\n';
@@ -1976,6 +3332,14 @@ inline void enc_oa_service_frame(std::string& out, const OAServiceFrame& v, int 
     esc(out, "arguments");
     out += ": ";
     out += v.arguments;
+    if (v.timeout_ms.has_value()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "timeout_ms");
+        out += ": ";
+        num(out, *v.timeout_ms);
+    }
     out += '\n';
     pad(out, depth);
     out += '}';
@@ -2035,6 +3399,18 @@ inline void enc_oa_service_error(std::string& out, const OAServiceError& v, int 
     out += '}';
 }
 
+inline void enc_oa_crash_reporter_report_result(std::string& out, const OACrashReporterReportResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    esc(out, v.value);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_oa_history_reader_usage_result(std::string& out, const OAHistoryReaderUsageResult& v, int depth) {
     out += '{';
     out += '\n';
@@ -2083,6 +3459,18 @@ inline void enc_oa_application_history_reader_read_result(std::string& out, cons
     out += '}';
 }
 
+inline void enc_oa_application_history_reader_read_complete_result(std::string& out, const OAApplicationHistoryReaderReadCompleteResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_complete_log_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_oa_application_history_reader_read_about_caller_result(std::string& out, const OAApplicationHistoryReaderReadAboutCallerResult& v, int depth) {
     out += '{';
     out += '\n';
@@ -2090,6 +3478,30 @@ inline void enc_oa_application_history_reader_read_about_caller_result(std::stri
     esc(out, "value");
     out += ": ";
     enc_application_log_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_application_history_reader_observe_about_caller_result(std::string& out, const OAApplicationHistoryReaderObserveAboutCallerResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_application_log_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_application_history_reader_read_memory_result(std::string& out, const OAApplicationHistoryReaderReadMemoryResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_application_memory_page(out, v.value, depth + 1);
     out += '\n';
     pad(out, depth);
     out += '}';
@@ -2138,6 +3550,66 @@ inline void enc_oa_source_reader_start_at_end_result(std::string& out, const OAS
     esc(out, "value");
     out += ": ";
     enc_source_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_source_reader_follow_source_result(std::string& out, const OASourceReaderFollowSourceResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_source_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_packager_prepare_result(std::string& out, const OAPackagerPrepareResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_package_preparation(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_packager_read_result(std::string& out, const OAPackagerReadResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_package_chunk(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_view_reader_read_result(std::string& out, const OAViewReaderReadResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_view_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_view_reader_observe_result(std::string& out, const OAViewReaderObserveResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_view_page(out, v.value, depth + 1);
     out += '\n';
     pad(out, depth);
     out += '}';
@@ -2590,44 +4062,75 @@ inline void check_encoded_size(const Reader& r, std::size_t limit) {
 
 inline Attestation decode_attestation(Reader& r);
 inline Record decode_record(Reader& r);
+inline Crash decode_crash(Reader& r);
 inline Page decode_page(Reader& r);
 inline HistoryUsage decode_history_usage(Reader& r);
 inline HistoryUsageResult decode_history_usage_result(Reader& r);
 inline ApplicationLogTarget decode_application_log_target(Reader& r);
 inline ApplicationLogResource decode_application_log_resource(Reader& r);
 inline ApplicationLogPage decode_application_log_page(Reader& r);
+inline CompleteLogPage decode_complete_log_page(Reader& r);
+inline ApplicationMemoryPage decode_application_memory_page(Reader& r);
 inline SourceDescriptor decode_source_descriptor(Reader& r);
 inline SourceCatalog decode_source_catalog(Reader& r);
 inline ProducerClaim decode_producer_claim(Reader& r);
 inline SourceRecord decode_source_record(Reader& r);
 inline SourcePage decode_source_page(Reader& r);
+inline ViewRow decode_view_row(Reader& r);
+inline PackageRequest decode_package_request(Reader& r);
+inline PackagePreparation decode_package_preparation(Reader& r);
+inline PackageChunk decode_package_chunk(Reader& r);
+inline PackageItem decode_package_item(Reader& r);
+inline PackageCount decode_package_count(Reader& r);
+inline PackageMember decode_package_member(Reader& r);
+inline PackageManifest decode_package_manifest(Reader& r);
+inline ViewSelection decode_view_selection(Reader& r);
+inline ViewPage decode_view_page(Reader& r);
 inline EndpointRefusalDetail decode_endpoint_refusal_detail(Reader& r);
 inline EndpointProducerCheck decode_endpoint_producer_check(Reader& r);
 inline EndpointServiceState decode_endpoint_service_state(Reader& r);
 inline EndpointDescription decode_endpoint_description(Reader& r);
 inline EndpointDescriptionResult decode_endpoint_description_result(Reader& r);
 inline OASinkWriteArguments decode_oa_sink_write_arguments(Reader& r);
+inline OACrashReporterReportArguments decode_oa_crash_reporter_report_arguments(Reader& r);
 inline OAHistoryReaderUsageArguments decode_oa_history_reader_usage_arguments(Reader& r);
 inline OAHistoryReaderReadArguments decode_oa_history_reader_read_arguments(Reader& r);
 inline OAHistoryObserverObserveArguments decode_oa_history_observer_observe_arguments(Reader& r);
 inline OAApplicationHistoryReaderReadArguments decode_oa_application_history_reader_read_arguments(Reader& r);
+inline OAApplicationHistoryReaderReadCompleteArguments decode_oa_application_history_reader_read_complete_arguments(Reader& r);
 inline OAApplicationHistoryReaderReadAboutCallerArguments decode_oa_application_history_reader_read_about_caller_arguments(Reader& r);
+inline OAApplicationHistoryReaderObserveAboutCallerArguments decode_oa_application_history_reader_observe_about_caller_arguments(Reader& r);
+inline OAApplicationHistoryReaderReadMemoryArguments decode_oa_application_history_reader_read_memory_arguments(Reader& r);
 inline OAApplicationHistoryObserverObserveArguments decode_oa_application_history_observer_observe_arguments(Reader& r);
 inline OASourceReaderSourcesArguments decode_oa_source_reader_sources_arguments(Reader& r);
 inline OASourceReaderReadArguments decode_oa_source_reader_read_arguments(Reader& r);
 inline OASourceReaderStartAtEndArguments decode_oa_source_reader_start_at_end_arguments(Reader& r);
+inline OASourceReaderFollowSourceArguments decode_oa_source_reader_follow_source_arguments(Reader& r);
+inline OAPackagerPrepareArguments decode_oa_packager_prepare_arguments(Reader& r);
+inline OAPackagerReadArguments decode_oa_packager_read_arguments(Reader& r);
+inline OAViewReaderReadArguments decode_oa_view_reader_read_arguments(Reader& r);
+inline OAViewReaderObserveArguments decode_oa_view_reader_observe_arguments(Reader& r);
 inline OAServiceFrame decode_oa_service_frame(Reader& r);
 inline OAServiceReply decode_oa_service_reply(Reader& r);
 inline OAServiceError decode_oa_service_error(Reader& r);
+inline OACrashReporterReportResult decode_oa_crash_reporter_report_result(Reader& r);
 inline OAHistoryReaderUsageResult decode_oa_history_reader_usage_result(Reader& r);
 inline OAHistoryReaderReadResult decode_oa_history_reader_read_result(Reader& r);
 inline OAHistoryObserverObserveResult decode_oa_history_observer_observe_result(Reader& r);
 inline OAApplicationHistoryReaderReadResult decode_oa_application_history_reader_read_result(Reader& r);
+inline OAApplicationHistoryReaderReadCompleteResult decode_oa_application_history_reader_read_complete_result(Reader& r);
 inline OAApplicationHistoryReaderReadAboutCallerResult decode_oa_application_history_reader_read_about_caller_result(Reader& r);
+inline OAApplicationHistoryReaderObserveAboutCallerResult decode_oa_application_history_reader_observe_about_caller_result(Reader& r);
+inline OAApplicationHistoryReaderReadMemoryResult decode_oa_application_history_reader_read_memory_result(Reader& r);
 inline OAApplicationHistoryObserverObserveResult decode_oa_application_history_observer_observe_result(Reader& r);
 inline OASourceReaderSourcesResult decode_oa_source_reader_sources_result(Reader& r);
 inline OASourceReaderReadResult decode_oa_source_reader_read_result(Reader& r);
 inline OASourceReaderStartAtEndResult decode_oa_source_reader_start_at_end_result(Reader& r);
+inline OASourceReaderFollowSourceResult decode_oa_source_reader_follow_source_result(Reader& r);
+inline OAPackagerPrepareResult decode_oa_packager_prepare_result(Reader& r);
+inline OAPackagerReadResult decode_oa_packager_read_result(Reader& r);
+inline OAViewReaderReadResult decode_oa_view_reader_read_result(Reader& r);
+inline OAViewReaderObserveResult decode_oa_view_reader_observe_result(Reader& r);
 
 inline Attestation decode_attestation(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
@@ -2765,6 +4268,65 @@ inline Record decode_record(Reader& r) {
     --r.depth;
     if ((seen & 15u) != 15u) r.refuse("missing_field");
     if (v.schema != 1LL) r.refuse("bad_schema");
+    return v;
+}
+
+inline Crash decode_crash(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    Crash v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "kind") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.kind = r.str();
+            } else if (key == "stack") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.stack = r.str();
+            } else if (key == "value") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.value = r.str();
+            } else if (key == "thread") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.thread = r.str();
+            } else if (key == "program") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.program = r.str();
+            } else if (key == "time") {
+                if (seen & 32u) r.refuse("duplicate_field");
+                seen |= 32u;
+                v.time = read_timestamp(r);
+            } else {
+                r.skip_value();
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 3u) != 3u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.stack.size()); n > 262144ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.value.size()); n > 16384ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.thread.size()); n > 256ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.program.size()); n > 256ULL) r.refuse("bad_value");
     return v;
 }
 
@@ -3057,6 +4619,120 @@ inline ApplicationLogPage decode_application_log_page(Reader& r) {
     return v;
 }
 
+inline CompleteLogPage decode_complete_log_page(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    CompleteLogPage v;
+    std::optional<std::string> wire_outcome;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "outcome") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                wire_outcome = r.str();
+            } else if (key == "records") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.records = decode_list<Record>(r, decode_record);
+            } else if (key == "next") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.next = r.str();
+            } else if (key == "at_end") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.at_end = r.boolean();
+            } else {
+                r.skip_value();
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 15u) != 15u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.records.size()); n > 256ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.next.size()); n > 131072ULL) r.refuse("bad_value");
+    if (wire_outcome) {
+        const auto parsed = parse_complete_log_outcome(*wire_outcome);
+        if (!parsed) r.refuse("bad_enum");
+        v.outcome = *parsed;
+    }
+    return v;
+}
+
+inline ApplicationMemoryPage decode_application_memory_page(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    ApplicationMemoryPage v;
+    std::optional<std::string> wire_outcome;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "outcome") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                wire_outcome = r.str();
+            } else if (key == "records") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.records = decode_list<Record>(r, decode_record);
+            } else if (key == "next") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.next = r.str();
+            } else if (key == "at_end") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.at_end = r.boolean();
+            } else if (key == "missed") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.missed = r.boolean();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 31u) != 31u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.records.size()); n > 256ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.next.size()); n > 131072ULL) r.refuse("bad_value");
+    if (wire_outcome) {
+        const auto parsed = parse_history_page_outcome(*wire_outcome);
+        if (!parsed) r.refuse("bad_enum");
+        v.outcome = *parsed;
+    }
+    return v;
+}
+
 inline SourceDescriptor decode_source_descriptor(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -3299,6 +4975,594 @@ inline SourcePage decode_source_page(Reader& r) {
     if ((seen & 15u) != 15u) r.refuse("missing_field");
     if (wire_outcome) {
         const auto parsed = parse_history_page_outcome(*wire_outcome);
+        if (!parsed) r.refuse("bad_enum");
+        v.outcome = *parsed;
+    }
+    return v;
+}
+
+inline ViewRow decode_view_row(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    ViewRow v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "source") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.source = r.str();
+            } else if (key == "record") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.record = decode_record(r);
+            } else if (key == "producer") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.producer = decode_producer_claim(r);
+            } else if (key == "tier") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.tier = r.str();
+            } else if (key == "program") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.program = r.str();
+            } else {
+                r.skip_value();
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 11u) != 11u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.source.size()); n < 1ULL || n > 128ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.program.size()); n > 1024ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline PackageRequest decode_package_request(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    PackageRequest v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "programs") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.programs = r.str_list();
+            } else if (key == "all_programs") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.all_programs = r.boolean();
+            } else if (key == "since") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.since = read_timestamp(r);
+            } else if (key == "until") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.until = read_timestamp(r);
+            } else if (key == "sources") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.sources = r.str_list();
+            } else if (key == "private_values") {
+                if (seen & 32u) r.refuse("duplicate_field");
+                seen |= 32u;
+                v.private_values = r.boolean();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 63u) != 63u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.programs.size()); n > 32ULL) r.refuse("bad_value");
+    for (const auto& oaElement : v.programs) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 4096ULL) r.refuse("bad_value");
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.sources.size()); n > 8ULL) r.refuse("bad_value");
+    for (const auto& oaElement : v.sources) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) r.refuse("bad_value");
+    }
+    return v;
+}
+
+inline PackagePreparation decode_package_preparation(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    PackagePreparation v;
+    std::optional<std::string> wire_outcome;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "outcome") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                wire_outcome = r.str();
+            } else if (key == "id") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.id = r.str();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.id.size()); n > 64ULL) r.refuse("bad_value");
+    if (wire_outcome) {
+        const auto parsed = parse_package_outcome(*wire_outcome);
+        if (!parsed) r.refuse("bad_enum");
+        v.outcome = *parsed;
+    }
+    return v;
+}
+
+inline PackageChunk decode_package_chunk(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    PackageChunk v;
+    std::optional<std::string> wire_outcome;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "outcome") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                wire_outcome = r.str();
+            } else if (key == "offset") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.offset = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "total") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.total = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "data") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.data = decode_binary(r.str());
+            } else if (key == "eof") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.eof = r.boolean();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 31u) != 31u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.data.size()); n > 65536ULL) r.refuse("bad_value");
+    if (wire_outcome) {
+        const auto parsed = parse_package_read_outcome(*wire_outcome);
+        if (!parsed) r.refuse("bad_enum");
+        v.outcome = *parsed;
+    }
+    return v;
+}
+
+inline PackageItem decode_package_item(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    PackageItem v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "name") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.name = r.str();
+            } else if (key == "state") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.state = r.str();
+            } else if (key == "count") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.count = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.skip_value();
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 7u) != 7u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.name.size()); n < 1ULL || n > 4096ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline PackageCount decode_package_count(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    PackageCount v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "kind") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.kind = r.str();
+            } else if (key == "count") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.count = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.skip_value();
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 3u) != 3u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.kind.size()); n < 1ULL || n > 64ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline PackageMember decode_package_member(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    PackageMember v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "name") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.name = r.str();
+            } else if (key == "size") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.size = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "sha256") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.sha256 = r.str();
+            } else {
+                r.skip_value();
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 7u) != 7u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.name.size()); n < 1ULL || n > 64ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.sha256.size()); n < 64ULL || n > 64ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline PackageManifest decode_package_manifest(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    PackageManifest v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "format") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.format = r.str();
+            } else if (key == "version") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.version = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "since") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.since = read_timestamp(r);
+            } else if (key == "until") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.until = read_timestamp(r);
+            } else if (key == "prepared") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.prepared = read_timestamp(r);
+            } else if (key == "runtime_version") {
+                if (seen & 32u) r.refuse("duplicate_field");
+                seen |= 32u;
+                v.runtime_version = r.str();
+            } else if (key == "os") {
+                if (seen & 64u) r.refuse("duplicate_field");
+                seen |= 64u;
+                v.os = r.str();
+            } else if (key == "programs") {
+                if (seen & 128u) r.refuse("duplicate_field");
+                seen |= 128u;
+                v.programs = decode_list<PackageItem>(r, decode_package_item);
+            } else if (key == "sources") {
+                if (seen & 256u) r.refuse("duplicate_field");
+                seen |= 256u;
+                v.sources = decode_list<PackageItem>(r, decode_package_item);
+            } else if (key == "counts") {
+                if (seen & 512u) r.refuse("duplicate_field");
+                seen |= 512u;
+                v.counts = decode_list<PackageCount>(r, decode_package_count);
+            } else if (key == "gaps") {
+                if (seen & 1024u) r.refuse("duplicate_field");
+                seen |= 1024u;
+                v.gaps = r.str_list();
+            } else if (key == "redactions") {
+                if (seen & 2048u) r.refuse("duplicate_field");
+                seen |= 2048u;
+                v.redactions = decode_list<PackageCount>(r, decode_package_count);
+            } else if (key == "members") {
+                if (seen & 4096u) r.refuse("duplicate_field");
+                seen |= 4096u;
+                v.members = decode_list<PackageMember>(r, decode_package_member);
+            } else {
+                r.skip_value();
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 8191u) != 8191u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.format.size()); n < 1ULL || n > 64ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.runtime_version.size()); n > 256ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.os.size()); n > 64ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.programs.size()); n > 128ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.sources.size()); n > 8ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.counts.size()); n > 16ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.gaps.size()); n > 32ULL) r.refuse("bad_value");
+    for (const auto& oaElement : v.gaps) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) r.refuse("bad_value");
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.redactions.size()); n > 16ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.members.size()); n > 258ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline ViewSelection decode_view_selection(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    ViewSelection v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "programs") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.programs = r.str_list();
+            } else if (key == "sources") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.sources = r.str_list();
+            } else if (key == "include_oa") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.include_oa = r.boolean();
+            } else if (key == "min_level") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.min_level = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "text") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.text = r.str();
+            } else if (key == "since") {
+                if (seen & 32u) r.refuse("duplicate_field");
+                seen |= 32u;
+                v.since = read_timestamp(r);
+            } else if (key == "until") {
+                if (seen & 64u) r.refuse("duplicate_field");
+                seen |= 64u;
+                v.until = read_timestamp(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 39u) != 39u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.programs.size()); n > 64ULL) r.refuse("bad_value");
+    for (const auto& oaElement : v.programs) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 1024ULL) r.refuse("bad_value");
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.sources.size()); n > 8ULL) r.refuse("bad_value");
+    for (const auto& oaElement : v.sources) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) r.refuse("bad_value");
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.text.size()); n != 0 && (n < 1ULL || n > 256ULL)) r.refuse("bad_value");
+    return v;
+}
+
+inline ViewPage decode_view_page(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    ViewPage v;
+    std::optional<std::string> wire_outcome;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "outcome") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                wire_outcome = r.str();
+            } else if (key == "rows") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.rows = decode_list<ViewRow>(r, decode_view_row);
+            } else if (key == "next") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.next = r.str();
+            } else if (key == "follow") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.follow = r.str();
+            } else if (key == "at_end") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.at_end = r.boolean();
+            } else if (key == "gaps") {
+                if (seen & 32u) r.refuse("duplicate_field");
+                seen |= 32u;
+                v.gaps = r.str_list();
+            } else if (key == "refused") {
+                if (seen & 64u) r.refuse("duplicate_field");
+                seen |= 64u;
+                v.refused = r.str_list();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 127u) != 127u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.rows.size()); n > 256ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.next.size()); n > 32768ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.follow.size()); n > 32768ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.gaps.size()); n > 16ULL) r.refuse("bad_value");
+    for (const auto& oaElement : v.gaps) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 512ULL) r.refuse("bad_value");
+    }
+    if (const auto n = static_cast<std::uint64_t>(v.refused.size()); n > 72ULL) r.refuse("bad_value");
+    for (const auto& oaElement : v.refused) {
+    if (const auto n = static_cast<std::uint64_t>(oaElement.size()); n < 1ULL || n > 1024ULL) r.refuse("bad_value");
+    }
+    if (wire_outcome) {
+        const auto parsed = parse_view_outcome(*wire_outcome);
         if (!parsed) r.refuse("bad_enum");
         v.outcome = *parsed;
     }
@@ -3673,6 +5937,41 @@ inline OASinkWriteArguments decode_oa_sink_write_arguments(Reader& r) {
     return v;
 }
 
+inline OACrashReporterReportArguments decode_oa_crash_reporter_report_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OACrashReporterReportArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "crash") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.crash = decode_crash(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
 inline OAHistoryReaderUsageArguments decode_oa_history_reader_usage_arguments(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -3840,6 +6139,54 @@ inline OAApplicationHistoryReaderReadArguments decode_oa_application_history_rea
     return v;
 }
 
+inline OAApplicationHistoryReaderReadCompleteArguments decode_oa_application_history_reader_read_complete_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAApplicationHistoryReaderReadCompleteArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "target") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.target = decode_application_log_target(r);
+            } else if (key == "cursor") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.cursor = r.str();
+            } else if (key == "max_records") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.max_records = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "max_bytes") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.max_bytes = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 15u) != 15u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) r.refuse("bad_value");
+    return v;
+}
+
 inline OAApplicationHistoryReaderReadAboutCallerArguments decode_oa_application_history_reader_read_about_caller_arguments(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -3884,6 +6231,115 @@ inline OAApplicationHistoryReaderReadAboutCallerArguments decode_oa_application_
     ++r.pos;
     --r.depth;
     if ((seen & 15u) != 15u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAApplicationHistoryReaderObserveAboutCallerArguments decode_oa_application_history_reader_observe_about_caller_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAApplicationHistoryReaderObserveAboutCallerArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "since") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.since = read_timestamp(r);
+            } else if (key == "cursor") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.cursor = r.str();
+            } else if (key == "max_records") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.max_records = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "max_bytes") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.max_bytes = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "wait_ms") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.wait_ms = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 31u) != 31u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) r.refuse("bad_value");
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAApplicationHistoryReaderReadMemoryArguments decode_oa_application_history_reader_read_memory_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAApplicationHistoryReaderReadMemoryArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "target") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.target = decode_application_log_target(r);
+            } else if (key == "cursor") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.cursor = r.str();
+            } else if (key == "max_records") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.max_records = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "max_bytes") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.max_bytes = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "memory_only") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.memory_only = r.boolean();
+            } else if (key == "wait_ms") {
+                if (seen & 32u) r.refuse("duplicate_field");
+                seen |= 32u;
+                v.wait_ms = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 63u) != 63u) r.refuse("missing_field");
     if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 131072ULL) r.refuse("bad_value");
     return v;
 }
@@ -4051,6 +6507,222 @@ inline OASourceReaderStartAtEndArguments decode_oa_source_reader_start_at_end_ar
     return v;
 }
 
+inline OASourceReaderFollowSourceArguments decode_oa_source_reader_follow_source_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OASourceReaderFollowSourceArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "cursor") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.cursor = r.str();
+            } else if (key == "wait_ms") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.wait_ms = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 3u) != 3u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n < 1ULL || n > 4096ULL) r.refuse("bad_value");
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAPackagerPrepareArguments decode_oa_packager_prepare_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAPackagerPrepareArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "request") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.request = decode_package_request(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAPackagerReadArguments decode_oa_packager_read_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAPackagerReadArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "id") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.id = r.str();
+            } else if (key == "offset") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.offset = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "wait_ms") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.wait_ms = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 7u) != 7u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.id.size()); n < 1ULL || n > 64ULL) r.refuse("bad_value");
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAViewReaderReadArguments decode_oa_view_reader_read_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAViewReaderReadArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "selection") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.selection = decode_view_selection(r);
+            } else if (key == "cursor") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.cursor = r.str();
+            } else if (key == "max_rows") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.max_rows = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 7u) != 7u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 32768ULL) r.refuse("bad_value");
+    if (v.max_rows < 1LL || v.max_rows > 256LL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAViewReaderObserveArguments decode_oa_view_reader_observe_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAViewReaderObserveArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "selection") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.selection = decode_view_selection(r);
+            } else if (key == "cursor") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.cursor = r.str();
+            } else if (key == "max_rows") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.max_rows = r.integer(INT64_MIN, INT64_MAX);
+            } else if (key == "wait_ms") {
+                if (seen & 8u) r.refuse("duplicate_field");
+                seen |= 8u;
+                v.wait_ms = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 15u) != 15u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.cursor.size()); n > 32768ULL) r.refuse("bad_value");
+    if (v.max_rows < 1LL || v.max_rows > 256LL) r.refuse("bad_value");
+    if (v.wait_ms < 0LL || v.wait_ms > 30000LL) r.refuse("bad_value");
+    return v;
+}
+
 inline OAServiceFrame decode_oa_service_frame(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -4083,6 +6755,10 @@ inline OAServiceFrame decode_oa_service_frame(Reader& r) {
                 if (seen & 8u) r.refuse("duplicate_field");
                 seen |= 8u;
                 v.arguments = r.raw_value();
+            } else if (key == "timeout_ms") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.timeout_ms = r.integer(INT64_MIN, INT64_MAX);
             } else {
                 r.refuse("unknown_field");
             }
@@ -4185,6 +6861,41 @@ inline OAServiceError decode_oa_service_error(Reader& r) {
     ++r.pos;
     --r.depth;
     if ((seen & 3u) != 3u) r.refuse("missing_field");
+    return v;
+}
+
+inline OACrashReporterReportResult decode_oa_crash_reporter_report_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OACrashReporterReportResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = r.str();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
     return v;
 }
 
@@ -4328,6 +7039,41 @@ inline OAApplicationHistoryReaderReadResult decode_oa_application_history_reader
     return v;
 }
 
+inline OAApplicationHistoryReaderReadCompleteResult decode_oa_application_history_reader_read_complete_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAApplicationHistoryReaderReadCompleteResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_complete_log_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
 inline OAApplicationHistoryReaderReadAboutCallerResult decode_oa_application_history_reader_read_about_caller_result(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -4348,6 +7094,76 @@ inline OAApplicationHistoryReaderReadAboutCallerResult decode_oa_application_his
                 if (seen & 1u) r.refuse("duplicate_field");
                 seen |= 1u;
                 v.value = decode_application_log_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAApplicationHistoryReaderObserveAboutCallerResult decode_oa_application_history_reader_observe_about_caller_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAApplicationHistoryReaderObserveAboutCallerResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_application_log_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAApplicationHistoryReaderReadMemoryResult decode_oa_application_history_reader_read_memory_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAApplicationHistoryReaderReadMemoryResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_application_memory_page(r);
             } else {
                 r.refuse("unknown_field");
             }
@@ -4503,6 +7319,204 @@ inline OASourceReaderStartAtEndResult decode_oa_source_reader_start_at_end_resul
     return v;
 }
 
+inline OASourceReaderFollowSourceResult decode_oa_source_reader_follow_source_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OASourceReaderFollowSourceResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_source_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAPackagerPrepareResult decode_oa_packager_prepare_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAPackagerPrepareResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_package_preparation(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAPackagerReadResult decode_oa_packager_read_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAPackagerReadResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_package_chunk(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAViewReaderReadResult decode_oa_view_reader_read_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAViewReaderReadResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_view_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAViewReaderObserveResult decode_oa_view_reader_observe_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAViewReaderObserveResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_view_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline std::string encode_binary(const std::vector<std::uint8_t>& value){
+ const char* alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+ std::string out;
+ for(std::size_t i=0;i<value.size();i+=3){auto n=value.size()-i;std::uint32_t v=std::uint32_t(value[i])<<16;if(n>1)v|=std::uint32_t(value[i+1])<<8;if(n>2)v|=value[i+2];out+=alphabet[v>>18];out+=alphabet[(v>>12)&63];out+=n>1?alphabet[(v>>6)&63]:'=';out+=n>2?alphabet[v&63]:'=';}
+ return out;
+}
+inline std::vector<std::uint8_t> decode_binary(const std::string& text){
+ auto refuse=[](const char* word){throw Refusal(word,0);};
+ const std::string alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+ if(text.size()%4)refuse("bad_binary");
+ std::vector<std::uint8_t> out;
+ for(std::size_t i=0;i<text.size();i+=4){std::uint32_t v=0;int pad=0;
+  for(int j=0;j<4;j++){auto c=text[i+j];std::size_t digit=0;
+   if(c=='='){if(j<2||i+4!=text.size())refuse("bad_binary");pad++;}
+   else{if(pad)refuse("bad_binary");digit=alphabet.find(c);if(digit==std::string::npos)refuse("bad_binary");}
+   v=(v<<6)|static_cast<std::uint32_t>(digit);
+  }
+  out.push_back(static_cast<std::uint8_t>(v>>16));if(pad<2)out.push_back(static_cast<std::uint8_t>(v>>8));if(!pad)out.push_back(static_cast<std::uint8_t>(v));
+ }
+ if(encode_binary(out)!=text)refuse("bad_binary");
+ return out;
+}
+
 }  // namespace detail
 
 inline std::string encode(const Record& v) {
@@ -4551,6 +7565,21 @@ template <> inline Record from_json<Record>(std::string_view data) {
     detail::Reader r{data};
     r.skip_ws();
     Record v = detail::decode_record(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const Crash& v) {
+    std::string out;
+    detail::enc_crash(out, v, 0);
+    return out;
+}
+
+template <> inline Crash from_json<Crash>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    Crash v = detail::decode_crash(r);
     r.skip_ws();
     if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
     return v;
@@ -4646,6 +7675,36 @@ template <> inline ApplicationLogPage from_json<ApplicationLogPage>(std::string_
     return v;
 }
 
+inline std::string to_json(const CompleteLogPage& v) {
+    std::string out;
+    detail::enc_complete_log_page(out, v, 0);
+    return out;
+}
+
+template <> inline CompleteLogPage from_json<CompleteLogPage>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    CompleteLogPage v = detail::decode_complete_log_page(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const ApplicationMemoryPage& v) {
+    std::string out;
+    detail::enc_application_memory_page(out, v, 0);
+    return out;
+}
+
+template <> inline ApplicationMemoryPage from_json<ApplicationMemoryPage>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    ApplicationMemoryPage v = detail::decode_application_memory_page(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
 inline std::string to_json(const SourceDescriptor& v) {
     std::string out;
     detail::enc_source_descriptor(out, v, 0);
@@ -4716,6 +7775,156 @@ template <> inline SourcePage from_json<SourcePage>(std::string_view data) {
     detail::Reader r{data};
     r.skip_ws();
     SourcePage v = detail::decode_source_page(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const ViewRow& v) {
+    std::string out;
+    detail::enc_view_row(out, v, 0);
+    return out;
+}
+
+template <> inline ViewRow from_json<ViewRow>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    ViewRow v = detail::decode_view_row(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const PackageRequest& v) {
+    std::string out;
+    detail::enc_package_request(out, v, 0);
+    return out;
+}
+
+template <> inline PackageRequest from_json<PackageRequest>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    PackageRequest v = detail::decode_package_request(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const PackagePreparation& v) {
+    std::string out;
+    detail::enc_package_preparation(out, v, 0);
+    return out;
+}
+
+template <> inline PackagePreparation from_json<PackagePreparation>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    PackagePreparation v = detail::decode_package_preparation(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const PackageChunk& v) {
+    std::string out;
+    detail::enc_package_chunk(out, v, 0);
+    return out;
+}
+
+template <> inline PackageChunk from_json<PackageChunk>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    PackageChunk v = detail::decode_package_chunk(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const PackageItem& v) {
+    std::string out;
+    detail::enc_package_item(out, v, 0);
+    return out;
+}
+
+template <> inline PackageItem from_json<PackageItem>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    PackageItem v = detail::decode_package_item(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const PackageCount& v) {
+    std::string out;
+    detail::enc_package_count(out, v, 0);
+    return out;
+}
+
+template <> inline PackageCount from_json<PackageCount>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    PackageCount v = detail::decode_package_count(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const PackageMember& v) {
+    std::string out;
+    detail::enc_package_member(out, v, 0);
+    return out;
+}
+
+template <> inline PackageMember from_json<PackageMember>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    PackageMember v = detail::decode_package_member(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const PackageManifest& v) {
+    std::string out;
+    detail::enc_package_manifest(out, v, 0);
+    return out;
+}
+
+template <> inline PackageManifest from_json<PackageManifest>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    PackageManifest v = detail::decode_package_manifest(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const ViewSelection& v) {
+    std::string out;
+    detail::enc_view_selection(out, v, 0);
+    return out;
+}
+
+template <> inline ViewSelection from_json<ViewSelection>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    ViewSelection v = detail::decode_view_selection(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
+inline std::string to_json(const ViewPage& v) {
+    std::string out;
+    detail::enc_view_page(out, v, 0);
+    return out;
+}
+
+template <> inline ViewPage from_json<ViewPage>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    ViewPage v = detail::decode_view_page(r);
     r.skip_ws();
     if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
     return v;
@@ -4798,7 +8007,7 @@ template <> inline EndpointDescriptionResult from_json<EndpointDescriptionResult
 
 namespace detail {
 // kRefusals is in the order two of them are chosen between.
-inline const std::vector<std::string> kRefusals = {"malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_field", "unknown_field", "missing_field", "bad_schema", "bad_enum", "bad_value", "trailing_bytes"};
+inline const std::vector<std::string> kRefusals = {"malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_field", "unknown_field", "missing_field", "bad_schema", "bad_enum", "bad_binary", "bad_value", "trailing_bytes"};
 
 inline int refusal_rank(std::string_view word) {
     for (std::size_t i = 0; i < kRefusals.size(); ++i)
@@ -4818,16 +8027,54 @@ inline std::string service_name(std::string_view frame){return detail::service_p
 struct FrameExchanger{virtual ~FrameExchanger()=default;virtual std::string exchange_frame(std::string_view frame)=0;};
 struct ServiceError:std::runtime_error{std::string code,message;ServiceError(std::string c,std::string m):std::runtime_error(m.empty()?c:m),code(c),message(m){}};
 namespace detail {
+struct ServiceRetime {
+ OAServiceFrame& request;
+ void operator()(std::uint32_t remaining_ms,std::string& rebuilt) const {
+  request.timeout_ms=remaining_ms;
+  rebuilt.clear();
+  enc_oa_service_frame(rebuilt,request,0);
+  service_payload(rebuilt);
+ }
+};
+template<class Transport,class Access=::abstraction::ipc::detail::GeneratedFrameCall>
+auto exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame& request,int)
+ -> decltype(Access::exchange(transport,frame,ServiceRetime{request})) {
+ return Access::exchange(transport,frame,ServiceRetime{request});
+}
+template<class Transport>
+decltype(auto) exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame&,long) {
+ return transport.exchange_frame(frame);
+}
 inline Raw service_response(std::string_view frame,std::string_view service,std::string_view method){
  Reader r{frame};r.skip_ws();auto v=decode_oa_service_reply(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");if(v.version!=1)throw DispatchError("unknown_version");if(v.service!=service||v.method!=method)throw DispatchError("mismatched_response");
  if(!v.ok){Reader e{v.payload};e.depth=1;e.skip_ws();auto error=decode_oa_service_error(e);e.skip_ws();if(e.pos!=e.buf.size())e.refuse("trailing_bytes");if(error.code.empty())throw DispatchError("invalid_error");throw ServiceError(error.code,error.message);}return v.payload;
 }
 inline std::string service_reply(const OAServiceFrame& request,const Raw& payload,const ServiceError* error=nullptr){
  OAServiceReply reply;reply.version=1;reply.service=request.service;reply.method=request.method;reply.ok=error==nullptr;reply.payload=payload;
- if(error){OAServiceError e;e.code=error->code.empty()?"handler_error":error->code;e.message=error->message;reply.payload.clear();enc_oa_service_error(reply.payload,e,1);}
+ if(error){OAServiceError e;e.code=error->code.empty()?"internal":error->code;e.message=error->code.empty()?"handler failed":error->message;reply.payload.clear();enc_oa_service_error(reply.payload,e,1);}
  std::string frame;enc_oa_service_reply(frame,reply,0);Reader r{frame};r.skip_ws();decode_oa_service_reply(r);return frame;
 }
 }  // namespace detail
+// The context a handler call runs under (abstraction-ipc IPC-A1, IPC-D5):
+// the caller's remaining time the frame carried as timeout_ms, and a flag the
+// receiver sets when the caller's connection closes. A handler reads it
+// through call_context() and stops its work once done().
+struct CallContext{
+ std::optional<std::chrono::steady_clock::time_point> deadline;
+ const std::atomic<bool>* closed=nullptr;
+ // Time left before the deadline, never below zero; none without one.
+ std::optional<std::chrono::milliseconds> remaining()const{if(!deadline)return std::nullopt;auto left=std::chrono::duration_cast<std::chrono::milliseconds>(*deadline-std::chrono::steady_clock::now());return left.count()<0?std::chrono::milliseconds(0):left;}
+ // Whether the caller's deadline passed or its connection closed.
+ bool done()const{if(closed&&closed->load())return true;return deadline&&std::chrono::steady_clock::now()>=*deadline;}
+};
+namespace detail {
+inline thread_local const CallContext* current_call=nullptr;
+struct CallScope{const CallContext* prior;explicit CallScope(const CallContext* c):prior(current_call){current_call=c;}~CallScope(){current_call=prior;}CallScope(const CallScope&)=delete;CallScope& operator=(const CallScope&)=delete;};
+inline CallContext call_context_of(const OAServiceFrame& v,const std::atomic<bool>* closed){CallContext c;c.closed=closed;if(v.timeout_ms&&*v.timeout_ms<=std::int64_t(86400000)*36500){auto ms=*v.timeout_ms<0?0:*v.timeout_ms;c.deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(ms);}return c;}
+}  // namespace detail
+// The CallContext of the handler call running on this thread; outside one, a
+// context with no deadline that never closes.
+inline CallContext call_context(){return detail::current_call?*detail::current_call:CallContext{};}
 
 // The base-protocol service every dispatcher answers beside its own.
 inline constexpr std::string_view kEndpointContract="abstraction.facade/endpoint@1";
@@ -4905,6 +8152,136 @@ void* ready_self_=nullptr;
 bool(*ready_hook_)(void*,std::string&)=nullptr;
 std::pair<std::vector<std::string>,std::map<std::string,std::string>>(*metadata_hook_)(void*)=nullptr;
 };
+struct CrashReporter{virtual ~CrashReporter()=default;
+virtual std::string report(const Crash& crash)=0;
+};
+template<class Transport>struct CrashReporterClient:CrashReporter{Transport& transport_;explicit CrashReporterClient(Transport&t):transport_(t){}
+std::string report(const Crash& crash)override{detail::OACrashReporterReportArguments args;
+args.crash=crash;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/crash@1";v.method="Report";detail::enc_oa_crash_reporter_report_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_crash_reporter_report_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+};
+namespace detail {
+struct CrashHookState {
+    std::mutex mutex;
+    std::shared_ptr<CrashReporter> reporter;
+    std::string program;
+    std::terminate_handler previous = nullptr;
+    bool reported = false;
+};
+// The state outlives static destruction: terminate can run after it.
+inline CrashHookState& crash_hook_state() { static CrashHookState* s = new CrashHookState(); return *s; }
+inline thread_local bool crash_hook_active = false;
+// crash_cut keeps at most max bytes of s, cut on a UTF-8 character boundary.
+inline std::string crash_cut(std::string s, std::size_t max) {
+    if (s.size() <= max) return s;
+    while (max > 0 && (static_cast<unsigned char>(s[max]) & 0xC0) == 0x80) --max;
+    s.resize(max);
+    return s;
+}
+inline std::string crash_stack() {
+#if defined(__cpp_lib_stacktrace) && !defined(ABSTRACTION_NO_STACKTRACE)
+    try { return std::to_string(std::stacktrace::current(1)); } catch (...) { return std::string(); }
+#else
+    return std::string();
+#endif
+}
+inline Crash crash_record(const std::string& program) {
+    Crash c;
+    c.kind = "fatal";
+    c.value = "std::terminate called with no active exception";
+    if (std::exception_ptr e = std::current_exception()) {
+        c.kind = "exception";
+        try {
+            std::rethrow_exception(e);
+        } catch (const std::exception& x) {
+            c.value = std::string(typeid(x).name()) + ": " + x.what();
+        } catch (...) {
+            c.value = "an exception that is not a std::exception";
+        }
+    }
+    c.value = crash_cut(std::move(c.value), 16384);
+    c.stack = crash_cut(crash_stack(), 262144);
+    c.program = crash_cut(program, 256);
+    return c;
+}
+[[noreturn]] inline void crash_on_terminate() noexcept {
+    CrashHookState& s = crash_hook_state();
+    if (!crash_hook_active) {
+        crash_hook_active = true;
+        try {
+            std::lock_guard<std::mutex> lock(s.mutex);
+            if (!s.reported && s.reporter) {
+                s.reported = true;
+                s.reporter->report(crash_record(s.program));
+            }
+        } catch (...) {
+        }
+    }
+    if (s.previous) s.previous();
+    std::abort();
+}
+}  // namespace detail
+// install_crash_hook makes std::terminate report the crash through reporter as
+// one abstraction.logging/crash@1 Report: kind exception with the exception's type and what(),
+// or kind fatal when no exception is active, with the stack where the standard
+// library has std::stacktrace (C++23; define ABSTRACTION_NO_STACKTRACE to leave
+// it out) and an empty stack otherwise, and program as given. Each text is cut
+// to its declared length on a character boundary. The report is synchronous
+// and its failure is ignored; the handler std::terminate had before then runs,
+// else std::abort. A later call replaces reporter and program. Some standard
+// libraries (MSVC) keep the terminate handler per thread: there the hook covers
+// the thread that installed it.
+inline void install_crash_hook(std::shared_ptr<CrashReporter> reporter, std::string program) {
+    auto& s = detail::crash_hook_state();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.reporter = std::move(reporter);
+    s.program = std::move(program);
+    const std::terminate_handler before = std::set_terminate(&detail::crash_on_terminate);
+    if (before != &detail::crash_on_terminate) s.previous = before;
+}
+struct CrashReporterService{inline static constexpr std::string_view kWireName="abstraction.logging/crash@1";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=CrashReporterClient<Transport>;};
+struct CrashReporterDispatcher:FrameWriter,FrameExchanger{CrashReporter&handler;explicit CrashReporterDispatcher(CrashReporter&h):handler(h){}
+// A handler whose own type has ready(), returning a pair of bool and std::string, reports its readiness through describe_service.
+template<class H,class=decltype(static_cast<CrashReporter&>(*static_cast<H*>(nullptr)))>explicit CrashReporterDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
+// This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
+DescribedService describe_service()const{DescribedService s{"abstraction.logging/crash@1",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
+std::string describe_service_definition_hash()const{return "sha256:ee156b60624a4f86e25605e25d008d5c2ba6b8066a4ce686ded67078dc58bfa1";}
+std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
+void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.logging/crash@1")throw DispatchError("unknown_service");
+if(v.method=="Report"){
+throw DispatchError("wrong_mode");}
+throw DispatchError("unknown_method");}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/crash@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
+try{
+if(v.method=="Report"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_crash_reporter_report_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_report(args);return detail::service_reply(v,payload);}
+throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
+}
+private:
+Raw invoke_report(const detail::OACrashReporterReportArguments&args){
+std::string result{};
+try{
+result=handler.report(args.crash);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OACrashReporterReportResult value;
+value.value=result;
+Raw payload;detail::enc_oa_crash_reporter_report_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_crash_reporter_report_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+private:
+void* ready_self_=nullptr;
+bool(*ready_hook_)(void*,std::string&)=nullptr;
+std::pair<std::vector<std::string>,std::map<std::string,std::string>>(*metadata_hook_)(void*)=nullptr;
+};
 struct HistoryReader{virtual ~HistoryReader()=default;
 virtual HistoryUsageResult usage()=0;
 virtual Page read(const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)=0;
@@ -4912,7 +8289,7 @@ virtual Page read(const std::string& cursor,const std::int64_t& max_records,cons
 template<class Transport>struct HistoryReaderClient:HistoryReader{Transport& transport_;explicit HistoryReaderClient(Transport&t):transport_(t){}
 HistoryUsageResult usage()override{detail::OAHistoryReaderUsageArguments args;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@1";v.method="Usage";detail::enc_oa_history_reader_usage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_reader_usage_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_reader_usage_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="available")!=result.value.usage.has_value()) throw ServiceError("invalid_result","");
 return result.value;
 }
@@ -4921,7 +8298,7 @@ args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@1";v.method="Read";detail::enc_oa_history_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 };
@@ -4939,7 +8316,12 @@ throw DispatchError("wrong_mode");}
 if(v.method=="Read"){
 throw DispatchError("wrong_mode");}
 throw DispatchError("unknown_method");}
-std::string exchange_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/reader@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/reader@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
 try{
 if(v.method=="Usage"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_history_reader_usage_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_usage(args);return detail::service_reply(v,payload);}
@@ -4953,7 +8335,7 @@ Raw invoke_usage(const detail::OAHistoryReaderUsageArguments&args){
 HistoryUsageResult result{};
 try{
 result=handler.usage();
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 if ((wire_name(result.outcome)=="available")!=result.usage.has_value()) throw ServiceError("invalid_result","");
 detail::OAHistoryReaderUsageResult value;
@@ -4965,7 +8347,7 @@ Raw invoke_read(const detail::OAHistoryReaderReadArguments&args){
 Page result{};
 try{
 result=handler.read(args.cursor,args.max_records,args.max_bytes);
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OAHistoryReaderReadResult value;
 value.value=result;
@@ -4987,7 +8369,7 @@ args.max_records=max_records;
 args.max_bytes=max_bytes;
 args.wait_ms=wait_ms;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/observer@1";v.method="Observe";detail::enc_oa_history_observer_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 };
@@ -5003,7 +8385,12 @@ void write_frame(std::string_view frame)override{auto v=detail::service_payload(
 if(v.method=="Observe"){
 throw DispatchError("wrong_mode");}
 throw DispatchError("unknown_method");}
-std::string exchange_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/observer@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/observer@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
 try{
 if(v.method=="Observe"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_history_observer_observe_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_observe(args);return detail::service_reply(v,payload);}
@@ -5014,7 +8401,7 @@ Raw invoke_observe(const detail::OAHistoryObserverObserveArguments&args){
 Page result{};
 try{
 result=handler.observe(args.cursor,args.max_records,args.max_bytes,args.wait_ms);
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OAHistoryObserverObserveResult value;
 value.value=result;
@@ -5028,7 +8415,10 @@ std::pair<std::vector<std::string>,std::map<std::string,std::string>>(*metadata_
 };
 struct ApplicationHistoryReader{virtual ~ApplicationHistoryReader()=default;
 virtual ApplicationLogPage read(const ApplicationLogTarget& target,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)=0;
+virtual CompleteLogPage read_complete(const ApplicationLogTarget& target,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)=0;
 virtual ApplicationLogPage read_about_caller(const std::string& since,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)=0;
+virtual ApplicationLogPage observe_about_caller(const std::string& since,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const std::int64_t& wait_ms)=0;
+virtual ApplicationMemoryPage read_memory(const ApplicationLogTarget& target,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const bool& memory_only,const std::int64_t& wait_ms)=0;
 };
 template<class Transport>struct ApplicationHistoryReaderClient:ApplicationHistoryReader{Transport& transport_;explicit ApplicationHistoryReaderClient(Transport&t):transport_(t){}
 ApplicationLogPage read(const ApplicationLogTarget& target,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)override{detail::OAApplicationHistoryReaderReadArguments args;
@@ -5037,7 +8427,16 @@ args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="Read";detail::enc_oa_application_history_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+CompleteLogPage read_complete(const ApplicationLogTarget& target,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)override{detail::OAApplicationHistoryReaderReadCompleteArguments args;
+args.target=target;
+args.cursor=cursor;
+args.max_records=max_records;
+args.max_bytes=max_bytes;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadComplete";detail::enc_oa_application_history_reader_read_complete_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_complete_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 ApplicationLogPage read_about_caller(const std::string& since,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)override{detail::OAApplicationHistoryReaderReadAboutCallerArguments args;
@@ -5046,9 +8445,40 @@ args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadAboutCaller";detail::enc_oa_application_history_reader_read_about_caller_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
+ApplicationLogPage observe_about_caller(const std::string& since,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const std::int64_t& wait_ms)override{detail::OAApplicationHistoryReaderObserveAboutCallerArguments args;
+args.since=since;
+args.cursor=cursor;
+args.max_records=max_records;
+args.max_bytes=max_bytes;
+args.wait_ms=wait_ms;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ObserveAboutCaller";detail::enc_oa_application_history_reader_observe_about_caller_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_observe_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+ApplicationMemoryPage read_memory(const ApplicationLogTarget& target,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const bool& memory_only,const std::int64_t& wait_ms)override{detail::OAApplicationHistoryReaderReadMemoryArguments args;
+args.target=target;
+args.cursor=cursor;
+args.max_records=max_records;
+args.max_bytes=max_bytes;
+args.memory_only=memory_only;
+args.wait_ms=wait_ms;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadMemory";detail::enc_oa_application_history_reader_read_memory_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_memory_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+auto observe_about_caller_pages(const std::string& since,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const std::int64_t& wait_ms){if(wait_ms<0||wait_ms>30000)throw std::invalid_argument("observe wait_ms is 0..30000");detail::OAApplicationHistoryReaderObserveAboutCallerArguments _observe_args;
+_observe_args.since=since;
+_observe_args.cursor=cursor;
+_observe_args.max_records=max_records;
+_observe_args.max_bytes=max_bytes;
+_observe_args.wait_ms=wait_ms;
+using PageType=ApplicationLogPage;struct Range {struct End{};struct Iterator {ApplicationHistoryReaderClient* client;detail::OAApplicationHistoryReaderObserveAboutCallerArguments* args;PageType* value;bool* closed;
+Iterator& operator++(){if(!*closed){auto page=client->observe_about_caller(args->since,args->cursor,args->max_records,args->max_bytes,args->wait_ms);args->cursor=page.next;*value=page;}return *this;}
+const PageType& operator*()const{return *value;}bool operator!=(End)const{return !*closed;}void close(){*closed=true;}
+};ApplicationHistoryReaderClient* client;detail::OAApplicationHistoryReaderObserveAboutCallerArguments args;PageType value{};bool closed=false;Iterator begin(){Iterator it{client,&args,&value,&closed};++it;return it;}End end(){return {};}};return Range{this,_observe_args};}
 };
 struct ApplicationHistoryReaderService{inline static constexpr std::string_view kWireName="abstraction.logging/reader@2";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=ApplicationHistoryReaderClient<Transport>;};
 struct ApplicationHistoryReaderDispatcher:FrameWriter,FrameExchanger{ApplicationHistoryReader&handler;explicit ApplicationHistoryReaderDispatcher(ApplicationHistoryReader&h):handler(h){}
@@ -5056,20 +8486,37 @@ struct ApplicationHistoryReaderDispatcher:FrameWriter,FrameExchanger{Application
 template<class H,class=decltype(static_cast<ApplicationHistoryReader&>(*static_cast<H*>(nullptr)))>explicit ApplicationHistoryReaderDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
 // This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
 DescribedService describe_service()const{DescribedService s{"abstraction.logging/reader@2",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
-std::string describe_service_definition_hash()const{return "sha256:fc7e2fa91616aaab0b16fa66e09959bae392f103a3b183d23b53a8946f2cff80";}
+std::string describe_service_definition_hash()const{return "sha256:a72919838afb0f21138d9cbf537c7e10d04b7eec4fdfb35989b4da6247d28dd5";}
 std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
 void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.logging/reader@2")throw DispatchError("unknown_service");
 if(v.method=="Read"){
 throw DispatchError("wrong_mode");}
+if(v.method=="ReadComplete"){
+throw DispatchError("wrong_mode");}
 if(v.method=="ReadAboutCaller"){
 throw DispatchError("wrong_mode");}
+if(v.method=="ObserveAboutCaller"){
+throw DispatchError("wrong_mode");}
+if(v.method=="ReadMemory"){
+throw DispatchError("wrong_mode");}
 throw DispatchError("unknown_method");}
-std::string exchange_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/reader@2"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/reader@2"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
 try{
 if(v.method=="Read"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_application_history_reader_read_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_read(args);return detail::service_reply(v,payload);}
+if(v.method=="ReadComplete"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_application_history_reader_read_complete_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_read_complete(args);return detail::service_reply(v,payload);}
 if(v.method=="ReadAboutCaller"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_application_history_reader_read_about_caller_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_read_about_caller(args);return detail::service_reply(v,payload);}
+if(v.method=="ObserveAboutCaller"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_application_history_reader_observe_about_caller_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_observe_about_caller(args);return detail::service_reply(v,payload);}
+if(v.method=="ReadMemory"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_application_history_reader_read_memory_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_read_memory(args);return detail::service_reply(v,payload);}
 throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
 }
 private:
@@ -5077,22 +8524,55 @@ Raw invoke_read(const detail::OAApplicationHistoryReaderReadArguments&args){
 ApplicationLogPage result{};
 try{
 result=handler.read(args.target,args.cursor,args.max_records,args.max_bytes);
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OAApplicationHistoryReaderReadResult value;
 value.value=result;
 Raw payload;detail::enc_oa_application_history_reader_read_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_application_history_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
 }catch(...){throw ServiceError("invalid_result","");}
 }
+Raw invoke_read_complete(const detail::OAApplicationHistoryReaderReadCompleteArguments&args){
+CompleteLogPage result{};
+try{
+result=handler.read_complete(args.target,args.cursor,args.max_records,args.max_bytes);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAApplicationHistoryReaderReadCompleteResult value;
+value.value=result;
+Raw payload;detail::enc_oa_application_history_reader_read_complete_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_application_history_reader_read_complete_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
 Raw invoke_read_about_caller(const detail::OAApplicationHistoryReaderReadAboutCallerArguments&args){
 ApplicationLogPage result{};
 try{
 result=handler.read_about_caller(args.since,args.cursor,args.max_records,args.max_bytes);
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OAApplicationHistoryReaderReadAboutCallerResult value;
 value.value=result;
 Raw payload;detail::enc_oa_application_history_reader_read_about_caller_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_application_history_reader_read_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_observe_about_caller(const detail::OAApplicationHistoryReaderObserveAboutCallerArguments&args){
+ApplicationLogPage result{};
+try{
+result=handler.observe_about_caller(args.since,args.cursor,args.max_records,args.max_bytes,args.wait_ms);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAApplicationHistoryReaderObserveAboutCallerResult value;
+value.value=result;
+Raw payload;detail::enc_oa_application_history_reader_observe_about_caller_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_application_history_reader_observe_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_read_memory(const detail::OAApplicationHistoryReaderReadMemoryArguments&args){
+ApplicationMemoryPage result{};
+try{
+result=handler.read_memory(args.target,args.cursor,args.max_records,args.max_bytes,args.memory_only,args.wait_ms);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAApplicationHistoryReaderReadMemoryResult value;
+value.value=result;
+Raw payload;detail::enc_oa_application_history_reader_read_memory_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_application_history_reader_read_memory_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
 }catch(...){throw ServiceError("invalid_result","");}
 }
 private:
@@ -5111,7 +8591,7 @@ args.max_records=max_records;
 args.max_bytes=max_bytes;
 args.wait_ms=wait_ms;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/observer@2";v.method="Observe";detail::enc_oa_application_history_observer_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 };
@@ -5127,7 +8607,12 @@ void write_frame(std::string_view frame)override{auto v=detail::service_payload(
 if(v.method=="Observe"){
 throw DispatchError("wrong_mode");}
 throw DispatchError("unknown_method");}
-std::string exchange_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/observer@2"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/observer@2"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
 try{
 if(v.method=="Observe"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_application_history_observer_observe_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_observe(args);return detail::service_reply(v,payload);}
@@ -5138,7 +8623,7 @@ Raw invoke_observe(const detail::OAApplicationHistoryObserverObserveArguments&ar
 ApplicationLogPage result{};
 try{
 result=handler.observe(args.target,args.cursor,args.max_records,args.max_bytes,args.wait_ms);
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OAApplicationHistoryObserverObserveResult value;
 value.value=result;
@@ -5154,11 +8639,12 @@ struct SourceReader{virtual ~SourceReader()=default;
 virtual SourceCatalog sources()=0;
 virtual SourcePage read(const std::string& source_id,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)=0;
 virtual SourcePage start_at_end(const std::string& source_id)=0;
+virtual SourcePage follow_source(const std::string& cursor,const std::int64_t& wait_ms)=0;
 };
 template<class Transport>struct SourceReaderClient:SourceReader{Transport& transport_;explicit SourceReaderClient(Transport&t):transport_(t){}
 SourceCatalog sources()override{detail::OASourceReaderSourcesArguments args;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="Sources";detail::enc_oa_source_reader_sources_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_sources_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_sources_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 SourcePage read(const std::string& source_id,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes)override{detail::OASourceReaderReadArguments args;
@@ -5167,15 +8653,29 @@ args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="Read";detail::enc_oa_source_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 SourcePage start_at_end(const std::string& source_id)override{detail::OASourceReaderStartAtEndArguments args;
 args.source_id=source_id;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="StartAtEnd";detail::enc_oa_source_reader_start_at_end_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=transport_.exchange_frame(frame);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_start_at_end_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_start_at_end_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
+SourcePage follow_source(const std::string& cursor,const std::int64_t& wait_ms)override{detail::OASourceReaderFollowSourceArguments args;
+args.cursor=cursor;
+args.wait_ms=wait_ms;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="FollowSource";detail::enc_oa_source_reader_follow_source_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_follow_source_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+auto follow_source_pages(const std::string& cursor,const std::int64_t& wait_ms){if(wait_ms<0||wait_ms>30000)throw std::invalid_argument("observe wait_ms is 0..30000");detail::OASourceReaderFollowSourceArguments _observe_args;
+_observe_args.cursor=cursor;
+_observe_args.wait_ms=wait_ms;
+using PageType=SourcePage;struct Range {struct End{};struct Iterator {SourceReaderClient* client;detail::OASourceReaderFollowSourceArguments* args;PageType* value;bool* closed;
+Iterator& operator++(){if(!*closed){auto page=client->follow_source(args->cursor,args->wait_ms);args->cursor=page.next;*value=page;}return *this;}
+const PageType& operator*()const{return *value;}bool operator!=(End)const{return !*closed;}void close(){*closed=true;}
+};SourceReaderClient* client;detail::OASourceReaderFollowSourceArguments args;PageType value{};bool closed=false;Iterator begin(){Iterator it{client,&args,&value,&closed};++it;return it;}End end(){return {};}};return Range{this,_observe_args};}
 };
 struct SourceReaderService{inline static constexpr std::string_view kWireName="abstraction.logging/source-reader@1";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=SourceReaderClient<Transport>;};
 struct SourceReaderDispatcher:FrameWriter,FrameExchanger{SourceReader&handler;explicit SourceReaderDispatcher(SourceReader&h):handler(h){}
@@ -5183,7 +8683,7 @@ struct SourceReaderDispatcher:FrameWriter,FrameExchanger{SourceReader&handler;ex
 template<class H,class=decltype(static_cast<SourceReader&>(*static_cast<H*>(nullptr)))>explicit SourceReaderDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
 // This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
 DescribedService describe_service()const{DescribedService s{"abstraction.logging/source-reader@1",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
-std::string describe_service_definition_hash()const{return "sha256:a28fbb840de5f3eb239c2189d2f923adce0ce0cd8722a080835ae2c9c49fce90";}
+std::string describe_service_definition_hash()const{return "sha256:6326273a07aff0439a21b08c065127afdefc0764f483f4a4591dcd3c003a011a";}
 std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
 void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.logging/source-reader@1")throw DispatchError("unknown_service");
 if(v.method=="Sources"){
@@ -5192,8 +8692,15 @@ if(v.method=="Read"){
 throw DispatchError("wrong_mode");}
 if(v.method=="StartAtEnd"){
 throw DispatchError("wrong_mode");}
+if(v.method=="FollowSource"){
+throw DispatchError("wrong_mode");}
 throw DispatchError("unknown_method");}
-std::string exchange_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/source-reader@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/source-reader@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
 try{
 if(v.method=="Sources"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_source_reader_sources_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_sources(args);return detail::service_reply(v,payload);}
@@ -5201,6 +8708,8 @@ if(v.method=="Read"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_source_reader_read_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_read(args);return detail::service_reply(v,payload);}
 if(v.method=="StartAtEnd"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_source_reader_start_at_end_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_start_at_end(args);return detail::service_reply(v,payload);}
+if(v.method=="FollowSource"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_source_reader_follow_source_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_follow_source(args);return detail::service_reply(v,payload);}
 throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
 }
 private:
@@ -5209,7 +8718,7 @@ Raw invoke_sources(const detail::OASourceReaderSourcesArguments&args){
 SourceCatalog result{};
 try{
 result=handler.sources();
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OASourceReaderSourcesResult value;
 value.value=result;
@@ -5220,7 +8729,7 @@ Raw invoke_read(const detail::OASourceReaderReadArguments&args){
 SourcePage result{};
 try{
 result=handler.read(args.source_id,args.cursor,args.max_records,args.max_bytes);
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OASourceReaderReadResult value;
 value.value=result;
@@ -5231,11 +8740,175 @@ Raw invoke_start_at_end(const detail::OASourceReaderStartAtEndArguments&args){
 SourcePage result{};
 try{
 result=handler.start_at_end(args.source_id);
-}catch(const ServiceError&){throw;}catch(...){throw ServiceError("handler_error","handler failed");}
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OASourceReaderStartAtEndResult value;
 value.value=result;
 Raw payload;detail::enc_oa_source_reader_start_at_end_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_source_reader_start_at_end_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_follow_source(const detail::OASourceReaderFollowSourceArguments&args){
+SourcePage result{};
+try{
+result=handler.follow_source(args.cursor,args.wait_ms);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OASourceReaderFollowSourceResult value;
+value.value=result;
+Raw payload;detail::enc_oa_source_reader_follow_source_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_source_reader_follow_source_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+private:
+void* ready_self_=nullptr;
+bool(*ready_hook_)(void*,std::string&)=nullptr;
+std::pair<std::vector<std::string>,std::map<std::string,std::string>>(*metadata_hook_)(void*)=nullptr;
+};
+struct Packager{virtual ~Packager()=default;
+virtual PackagePreparation prepare(const PackageRequest& request)=0;
+virtual PackageChunk read(const std::string& id,const std::int64_t& offset,const std::int64_t& wait_ms)=0;
+};
+template<class Transport>struct PackagerClient:Packager{Transport& transport_;explicit PackagerClient(Transport&t):transport_(t){}
+PackagePreparation prepare(const PackageRequest& request)override{detail::OAPackagerPrepareArguments args;
+args.request=request;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/package@1";v.method="Prepare";detail::enc_oa_packager_prepare_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_packager_prepare_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+PackageChunk read(const std::string& id,const std::int64_t& offset,const std::int64_t& wait_ms)override{detail::OAPackagerReadArguments args;
+args.id=id;
+args.offset=offset;
+args.wait_ms=wait_ms;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/package@1";v.method="Read";detail::enc_oa_packager_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_packager_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+};
+struct PackagerService{inline static constexpr std::string_view kWireName="abstraction.logging/package@1";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=PackagerClient<Transport>;};
+struct PackagerDispatcher:FrameWriter,FrameExchanger{Packager&handler;explicit PackagerDispatcher(Packager&h):handler(h){}
+// A handler whose own type has ready(), returning a pair of bool and std::string, reports its readiness through describe_service.
+template<class H,class=decltype(static_cast<Packager&>(*static_cast<H*>(nullptr)))>explicit PackagerDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
+// This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
+DescribedService describe_service()const{DescribedService s{"abstraction.logging/package@1",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
+std::string describe_service_definition_hash()const{return "sha256:4b09aa704f6763b1f896a842ccc2b64a74ebdd54dcaf6ec8f4a89a3726e7672b";}
+std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
+void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.logging/package@1")throw DispatchError("unknown_service");
+if(v.method=="Prepare"){
+throw DispatchError("wrong_mode");}
+if(v.method=="Read"){
+throw DispatchError("wrong_mode");}
+throw DispatchError("unknown_method");}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/package@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
+try{
+if(v.method=="Prepare"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_packager_prepare_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_prepare(args);return detail::service_reply(v,payload);}
+if(v.method=="Read"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_packager_read_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_read(args);return detail::service_reply(v,payload);}
+throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
+}
+private:
+Raw invoke_prepare(const detail::OAPackagerPrepareArguments&args){
+PackagePreparation result{};
+try{
+result=handler.prepare(args.request);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAPackagerPrepareResult value;
+value.value=result;
+Raw payload;detail::enc_oa_packager_prepare_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_packager_prepare_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_read(const detail::OAPackagerReadArguments&args){
+PackageChunk result{};
+try{
+result=handler.read(args.id,args.offset,args.wait_ms);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAPackagerReadResult value;
+value.value=result;
+Raw payload;detail::enc_oa_packager_read_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_packager_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+private:
+void* ready_self_=nullptr;
+bool(*ready_hook_)(void*,std::string&)=nullptr;
+std::pair<std::vector<std::string>,std::map<std::string,std::string>>(*metadata_hook_)(void*)=nullptr;
+};
+struct ViewReader{virtual ~ViewReader()=default;
+virtual ViewPage read(const ViewSelection& selection,const std::string& cursor,const std::int64_t& max_rows)=0;
+virtual ViewPage observe(const ViewSelection& selection,const std::string& cursor,const std::int64_t& max_rows,const std::int64_t& wait_ms)=0;
+};
+template<class Transport>struct ViewReaderClient:ViewReader{Transport& transport_;explicit ViewReaderClient(Transport&t):transport_(t){}
+ViewPage read(const ViewSelection& selection,const std::string& cursor,const std::int64_t& max_rows)override{detail::OAViewReaderReadArguments args;
+args.selection=selection;
+args.cursor=cursor;
+args.max_rows=max_rows;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/view@1";v.method="Read";detail::enc_oa_view_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_view_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+ViewPage observe(const ViewSelection& selection,const std::string& cursor,const std::int64_t& max_rows,const std::int64_t& wait_ms)override{detail::OAViewReaderObserveArguments args;
+args.selection=selection;
+args.cursor=cursor;
+args.max_rows=max_rows;
+args.wait_ms=wait_ms;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/view@1";v.method="Observe";detail::enc_oa_view_reader_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_view_reader_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+};
+struct ViewReaderService{inline static constexpr std::string_view kWireName="abstraction.logging/view@1";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=ViewReaderClient<Transport>;};
+struct ViewReaderDispatcher:FrameWriter,FrameExchanger{ViewReader&handler;explicit ViewReaderDispatcher(ViewReader&h):handler(h){}
+// A handler whose own type has ready(), returning a pair of bool and std::string, reports its readiness through describe_service.
+template<class H,class=decltype(static_cast<ViewReader&>(*static_cast<H*>(nullptr)))>explicit ViewReaderDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
+// This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
+DescribedService describe_service()const{DescribedService s{"abstraction.logging/view@1",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
+std::string describe_service_definition_hash()const{return "sha256:a576b20096cbc997b0a47ac79eaf97161329dc7361c82b268fded5012634e087";}
+std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
+void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.logging/view@1")throw DispatchError("unknown_service");
+if(v.method=="Read"){
+throw DispatchError("wrong_mode");}
+if(v.method=="Observe"){
+throw DispatchError("wrong_mode");}
+throw DispatchError("unknown_method");}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.logging/view@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
+try{
+if(v.method=="Read"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_view_reader_read_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_read(args);return detail::service_reply(v,payload);}
+if(v.method=="Observe"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_view_reader_observe_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_observe(args);return detail::service_reply(v,payload);}
+throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
+}
+private:
+Raw invoke_read(const detail::OAViewReaderReadArguments&args){
+ViewPage result{};
+try{
+result=handler.read(args.selection,args.cursor,args.max_rows);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAViewReaderReadResult value;
+value.value=result;
+Raw payload;detail::enc_oa_view_reader_read_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_view_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_observe(const detail::OAViewReaderObserveArguments&args){
+ViewPage result{};
+try{
+result=handler.observe(args.selection,args.cursor,args.max_rows,args.wait_ms);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAViewReaderObserveResult value;
+value.value=result;
+Raw payload;detail::enc_oa_view_reader_observe_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_view_reader_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
 }catch(...){throw ServiceError("invalid_result","");}
 }
 private:
@@ -5257,6 +8930,13 @@ inline std::string encode_record_at(const Record& v,int depth){detail::Reader r{
 }  // namespace detail
 inline std::string encode_record(const Record& v){return detail::encode_record_at(v,0)+"\n";}
 inline Record decode_record(std::string_view in){std::size_t n=0;auto v=detail::decode_record_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline Crash decode_crash_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_crash(r);consumed=r.pos;return v;}
+inline std::string encode_crash_at(const Crash& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_crash(out,v,depth);std::size_t n=0;decode_crash_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_crash(const Crash& v){return detail::encode_crash_at(v,0)+"\n";}
+inline Crash decode_crash(std::string_view in){std::size_t n=0;auto v=detail::decode_crash_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
 
 namespace detail {
 inline Page decode_page_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_page(r);consumed=r.pos;return v;}
@@ -5301,6 +8981,20 @@ inline std::string encode_application_log_page(const ApplicationLogPage& v){retu
 inline ApplicationLogPage decode_application_log_page(std::string_view in){std::size_t n=0;auto v=detail::decode_application_log_page_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
 
 namespace detail {
+inline CompleteLogPage decode_complete_log_page_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_complete_log_page(r);consumed=r.pos;return v;}
+inline std::string encode_complete_log_page_at(const CompleteLogPage& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_complete_log_page(out,v,depth);std::size_t n=0;decode_complete_log_page_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_complete_log_page(const CompleteLogPage& v){return detail::encode_complete_log_page_at(v,0)+"\n";}
+inline CompleteLogPage decode_complete_log_page(std::string_view in){std::size_t n=0;auto v=detail::decode_complete_log_page_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline ApplicationMemoryPage decode_application_memory_page_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_application_memory_page(r);consumed=r.pos;return v;}
+inline std::string encode_application_memory_page_at(const ApplicationMemoryPage& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_application_memory_page(out,v,depth);std::size_t n=0;decode_application_memory_page_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_application_memory_page(const ApplicationMemoryPage& v){return detail::encode_application_memory_page_at(v,0)+"\n";}
+inline ApplicationMemoryPage decode_application_memory_page(std::string_view in){std::size_t n=0;auto v=detail::decode_application_memory_page_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
 inline SourceDescriptor decode_source_descriptor_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_source_descriptor(r);consumed=r.pos;return v;}
 inline std::string encode_source_descriptor_at(const SourceDescriptor& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_source_descriptor(out,v,depth);std::size_t n=0;decode_source_descriptor_at(out,depth,64,n);return out;}
 }  // namespace detail
@@ -5334,5 +9028,75 @@ inline std::string encode_source_page_at(const SourcePage& v,int depth){detail::
 }  // namespace detail
 inline std::string encode_source_page(const SourcePage& v){return detail::encode_source_page_at(v,0)+"\n";}
 inline SourcePage decode_source_page(std::string_view in){std::size_t n=0;auto v=detail::decode_source_page_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline ViewRow decode_view_row_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_view_row(r);consumed=r.pos;return v;}
+inline std::string encode_view_row_at(const ViewRow& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_view_row(out,v,depth);std::size_t n=0;decode_view_row_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_view_row(const ViewRow& v){return detail::encode_view_row_at(v,0)+"\n";}
+inline ViewRow decode_view_row(std::string_view in){std::size_t n=0;auto v=detail::decode_view_row_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline PackageRequest decode_package_request_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_package_request(r);consumed=r.pos;return v;}
+inline std::string encode_package_request_at(const PackageRequest& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_package_request(out,v,depth);std::size_t n=0;decode_package_request_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_package_request(const PackageRequest& v){return detail::encode_package_request_at(v,0)+"\n";}
+inline PackageRequest decode_package_request(std::string_view in){std::size_t n=0;auto v=detail::decode_package_request_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline PackagePreparation decode_package_preparation_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_package_preparation(r);consumed=r.pos;return v;}
+inline std::string encode_package_preparation_at(const PackagePreparation& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_package_preparation(out,v,depth);std::size_t n=0;decode_package_preparation_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_package_preparation(const PackagePreparation& v){return detail::encode_package_preparation_at(v,0)+"\n";}
+inline PackagePreparation decode_package_preparation(std::string_view in){std::size_t n=0;auto v=detail::decode_package_preparation_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline PackageChunk decode_package_chunk_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_package_chunk(r);consumed=r.pos;return v;}
+inline std::string encode_package_chunk_at(const PackageChunk& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_package_chunk(out,v,depth);std::size_t n=0;decode_package_chunk_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_package_chunk(const PackageChunk& v){return detail::encode_package_chunk_at(v,0)+"\n";}
+inline PackageChunk decode_package_chunk(std::string_view in){std::size_t n=0;auto v=detail::decode_package_chunk_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline PackageItem decode_package_item_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_package_item(r);consumed=r.pos;return v;}
+inline std::string encode_package_item_at(const PackageItem& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_package_item(out,v,depth);std::size_t n=0;decode_package_item_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_package_item(const PackageItem& v){return detail::encode_package_item_at(v,0)+"\n";}
+inline PackageItem decode_package_item(std::string_view in){std::size_t n=0;auto v=detail::decode_package_item_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline PackageCount decode_package_count_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_package_count(r);consumed=r.pos;return v;}
+inline std::string encode_package_count_at(const PackageCount& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_package_count(out,v,depth);std::size_t n=0;decode_package_count_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_package_count(const PackageCount& v){return detail::encode_package_count_at(v,0)+"\n";}
+inline PackageCount decode_package_count(std::string_view in){std::size_t n=0;auto v=detail::decode_package_count_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline PackageMember decode_package_member_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_package_member(r);consumed=r.pos;return v;}
+inline std::string encode_package_member_at(const PackageMember& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_package_member(out,v,depth);std::size_t n=0;decode_package_member_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_package_member(const PackageMember& v){return detail::encode_package_member_at(v,0)+"\n";}
+inline PackageMember decode_package_member(std::string_view in){std::size_t n=0;auto v=detail::decode_package_member_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline PackageManifest decode_package_manifest_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_package_manifest(r);consumed=r.pos;return v;}
+inline std::string encode_package_manifest_at(const PackageManifest& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_package_manifest(out,v,depth);std::size_t n=0;decode_package_manifest_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_package_manifest(const PackageManifest& v){return detail::encode_package_manifest_at(v,0)+"\n";}
+inline PackageManifest decode_package_manifest(std::string_view in){std::size_t n=0;auto v=detail::decode_package_manifest_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline ViewSelection decode_view_selection_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_view_selection(r);consumed=r.pos;return v;}
+inline std::string encode_view_selection_at(const ViewSelection& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_view_selection(out,v,depth);std::size_t n=0;decode_view_selection_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_view_selection(const ViewSelection& v){return detail::encode_view_selection_at(v,0)+"\n";}
+inline ViewSelection decode_view_selection(std::string_view in){std::size_t n=0;auto v=detail::decode_view_selection_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline ViewPage decode_view_page_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_view_page(r);consumed=r.pos;return v;}
+inline std::string encode_view_page_at(const ViewPage& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_view_page(out,v,depth);std::size_t n=0;decode_view_page_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_view_page(const ViewPage& v){return detail::encode_view_page_at(v,0)+"\n";}
+inline ViewPage decode_view_page(std::string_view in){std::size_t n=0;auto v=detail::decode_view_page_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
 
 }  // namespace abstraction::logging

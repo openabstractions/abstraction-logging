@@ -89,6 +89,27 @@ func (s *journalSource) Read(ctx context.Context, cursor string, maxRecords, max
 	return boundedNativePage(s.id, candidates, cursor, maxRecords, maxBytes), nil
 }
 
+// follow runs journalctl --follow, the journal's own wait. Its first output,
+// the newest entry, comes once journalctl watches the journal, and every
+// entry appended later writes again.
+func (s *journalSource) follow(ctx context.Context, changed func(), ended func(error)) (func(), error) {
+	path, err := s.resolvePath()
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	args := []string{"--no-pager", "--quiet", "--output=cat"}
+	if s.user {
+		args = append(args, "--user")
+	} else {
+		args = append(args, "--system")
+	}
+	args = append(args, "--follow", "--lines=1")
+	return followNativeCommand(s.runner, path, args, changed, ended)
+}
+
 func (s *journalSource) CurrentCursor(ctx context.Context) (string, error) {
 	path, err := s.resolvePath()
 	if err != nil {
@@ -116,6 +137,65 @@ func (s *journalSource) CurrentCursor(ctx context.Context) (string, error) {
 		return "", errors.New("journal current position returned multiple entries")
 	}
 	return entries[0].nativeCursor, nil
+}
+
+// readWindow asks journalctl for the window in UTC (--since/--until), newest
+// first through --reverse, and keeps the entries exactly inside it. A page
+// the runner cut at its output bound keeps its complete leading entries.
+func (s *journalSource) readWindow(ctx context.Context, from, to time.Time, newestFirst bool, limit int) ([]SourceEntry, bool, error) {
+	if err := validWindow(from, to, limit); err != nil {
+		return nil, false, err
+	}
+	path, err := s.resolvePath()
+	if err != nil {
+		return nil, false, err
+	}
+	from, to = from.UTC(), to.UTC()
+	const layout = "2006-01-02 15:04:05.000000 UTC"
+	args := []string{"--no-pager", "--quiet", "--output=json", "--utc"}
+	if s.user {
+		args = append(args, "--user")
+	} else {
+		args = append(args, "--system")
+	}
+	// journalctl takes microseconds; the bounds widen to whole ones.
+	since := from.Truncate(time.Microsecond)
+	until := to.Truncate(time.Microsecond)
+	if until.Before(to) {
+		until = until.Add(time.Microsecond)
+	}
+	args = append(args, "--since="+since.Format(layout), "--until="+until.Format(layout))
+	lines := strconv.Itoa(limit)
+	if newestFirst {
+		args = append(args, "--reverse", "--lines="+lines)
+	} else {
+		args = append(args, "--lines=+"+lines)
+	}
+	output, err := s.runner.Run(ctx, path, args...)
+	cut := errors.Is(err, errNativeOutputLimit)
+	if cut {
+		output, err = completeLines(output), nil
+	}
+	if err != nil {
+		return nil, false, journalCommandError(err)
+	}
+	entries, _, err := parseJournal(output)
+	if err != nil {
+		return nil, false, err
+	}
+	result := make([]SourceEntry, 0, min(len(entries), limit))
+	for _, entry := range entries {
+		at, err := time.Parse(time.RFC3339Nano, entry.entry.Record.Time)
+		if err != nil || at.Before(from) || at.After(to) {
+			continue
+		}
+		result = append(result, windowEntry(entry.entry))
+		if len(result) == limit {
+			// The limit, reached inside the output, ended the read.
+			return result, false, nil
+		}
+	}
+	return result, cut, nil
 }
 
 func (s *journalSource) resolvePath() (string, error) {
@@ -198,7 +278,8 @@ func parseJournal(output []byte) ([]journalEntry, string, error) {
 
 func journalCommandError(err error) error {
 	text := strings.ToLower(err.Error())
-	if strings.Contains(text, "permission denied") || strings.Contains(text, "access denied") || strings.Contains(text, "not authorized") {
+	if strings.Contains(text, "permission denied") || strings.Contains(text, "access denied") || strings.Contains(text, "not authorized") ||
+		strings.Contains(text, "insufficient permissions") {
 		return fmt.Errorf("%w: %v", ErrSourcePermissionDenied, err)
 	}
 	if strings.Contains(text, "failed to seek to cursor:") {

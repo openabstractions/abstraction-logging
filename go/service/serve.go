@@ -5,14 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/openabstractions/abstraction-facade/go-core/bootstrap"
+	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
+	"github.com/openabstractions/abstraction-storage/go/layout"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
-
-	logging "github.com/openabstractions/abstraction-logging/go"
-	"github.com/openabstractions/abstraction-logging/go/client"
-	"github.com/openabstractions/abstraction-storage/go/layout"
 )
 
 const loggingUsage = `Usage: openabstractions serve logging [options]
@@ -48,7 +47,7 @@ func Serve(args []string) error {
 	// flag.PrintDefaults' own single-dash listing.
 	var usageErr error
 	flags.Usage = func() { _, usageErr = fmt.Fprint(flags.Output(), loggingUsage) }
-	endpoint := flags.String("endpoint", client.DefaultEndpoint(), "framed logging endpoint")
+	endpoint := flags.String("endpoint", "", "framed logging endpoint")
 	out := flags.String("out", "", "service-owned log file (default: user cache/openabstractions/logging/records.jsonl)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -61,6 +60,13 @@ func Serve(args []string) error {
 		fmt.Fprint(os.Stderr, loggingUsage)
 		return fmt.Errorf("%w: logging: unexpected arguments", ErrUsage)
 	}
+	if *endpoint == "" {
+		installed, err := bootstrap.InstalledEndpoint("logging-v1")
+		if err != nil {
+			return err
+		}
+		*endpoint = installed
+	}
 	if *out == "" {
 		log, err := DefaultRecordsPath()
 		if err != nil {
@@ -71,7 +77,7 @@ func Serve(args []string) error {
 	if err := os.MkdirAll(filepath.Dir(*out), 0700); err != nil {
 		return err
 	}
-	sink, err := logging.OpenDefaultRetainedFileSink(*out)
+	sink, err := logstore.OpenDefaultRetainedFileSink(*out)
 	if err != nil {
 		return err
 	}
