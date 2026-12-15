@@ -38,13 +38,20 @@ jobs:
         with:
           go-version-file: ${{ github.event.repository.name }}/go/go.mod
           cache: false
+      # A release_candidate builds against its siblings' release_candidate heads
+      # in a job-time go.work (scripts/nightly_workspace.py); other refs keep
+      # the module's pinned set.
+      - name: nightly sibling workspace
+        if: matrix.language == 'go'
+        working-directory: ${{ github.event.repository.name }}
+        run: python3 tools/nightly_workspace.py --github go
       - name: resolve released sibling versions
         id: siblings
         if: matrix.language == 'c-cpp'
         env:
           MODULE: ${{ github.event.repository.name }}/go
           # identity's IPC and facade's resolution headers every client compiles against, rights for config; facade's aggregate includes the rest.
-          SIBLINGS: ${{ github.event.repository.name == 'abstraction-facade' && 'abstraction-identity abstraction-job abstraction-logging abstraction-config abstraction-router abstraction-storage abstraction-model abstraction-download' || github.event.repository.name == 'abstraction-config' && 'abstraction-identity abstraction-facade abstraction-rights' || 'abstraction-identity abstraction-facade' }}
+          SIBLINGS: ${{ github.event.repository.name == 'abstraction-facade' && 'abstraction-identity abstraction-job abstraction-logging abstraction-config abstraction-router abstraction-storage abstraction-model abstraction-download abstraction-rights' || github.event.repository.name == 'abstraction-config' && 'abstraction-identity abstraction-facade abstraction-rights' || 'abstraction-identity abstraction-facade' }}
         run: |
           # Each sibling at the release tag of the version this repository's
           # go.mod requires: the dependency is declared once, in the manifest,
@@ -52,6 +59,12 @@ jobs:
           # 2026-10-08). A repository's C++ sources ship at its Go module's tag:
           # go/vX for a module under go/, vX for a root module. It runs with the
           # Go toolchain setup-go installed, which every runner and the stage have.
+          # A release_candidate's siblings are their release_candidate heads, as
+          # scripts/nightly_workspace.py builds its Go modules.
+          if [ "$GITHUB_REF" = refs/heads/release_candidate ]; then
+            for name in $SIBLINGS; do echo "${name#abstraction-}=release_candidate"; done | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           mkdir -p "$RUNNER_TEMP/siblings"
           cat > "$RUNNER_TEMP/siblings/main.go" <<'GO'
           package main
@@ -138,7 +151,7 @@ jobs:
           path: abstraction-facade
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-config'
+        if: matrix.language == 'c-cpp' && (github.event.repository.name == 'abstraction-config' || github.event.repository.name == 'abstraction-facade')
         with:
           repository: openabstractions/abstraction-rights
           ref: ${{ steps.siblings.outputs.rights }}
@@ -221,9 +234,12 @@ jobs:
           cmake --build "$RUNNER_TEMP/native" --parallel 2
           capability="${REPOSITORY#abstraction-}"
           printf '#include <abstraction/%s/client.hpp>\nint main() { return 0; }\n' "$capability" > "$REPOSITORY/cpp/codeql_client.cpp"
-          includes=(-I "$REPOSITORY/cpp/include" -I "$REPOSITORY/cpp" -I abstraction-identity/cpp/include)
+          includes=(-I "$REPOSITORY/cpp/include" -I "$REPOSITORY/cpp" -I abstraction-identity/cpp/include -I abstraction-identity/cpp)
+          if [ "$capability" = config ]; then
+            includes+=(-I abstraction-rights/cpp/include -I abstraction-rights/cpp)
+          fi
           if [ "$capability" = facade ]; then
-            for dependency in logging config router job model download storage; do
+            for dependency in logging config router job model download storage rights; do
               includes+=(-I "abstraction-$dependency/cpp/include" -I "abstraction-$dependency/cpp")
             done
           fi
