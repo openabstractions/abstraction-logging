@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/openabstractions/abstraction-facade/go-core/redact"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
@@ -529,22 +530,15 @@ func (s *SourceService) open(cursor string) (native, sourceID string) {
 	return string(plain[i+1:]), string(plain[:i])
 }
 
+// withoutSensitiveFields drops each field whose name OA's one redaction
+// catalogue calls a secret.
 func withoutSensitiveFields(attrs map[string]string) map[string]string {
 	if len(attrs) == 0 {
 		return attrs
 	}
 	result := make(map[string]string, len(attrs))
 	for name, value := range attrs {
-		key := strings.ToLower(name)
-		key = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(key)
-		sensitive := false
-		for _, marker := range []string{"password", "passwd", "secret", "token", "authorization", "credential", "privatekey", "accesskey", "apikey", "cookie"} {
-			if strings.Contains(key, marker) {
-				sensitive = true
-				break
-			}
-		}
-		if !sensitive {
+		if !redact.SecretName(name) {
 			result[name] = value
 		}
 	}

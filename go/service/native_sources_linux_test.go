@@ -184,9 +184,15 @@ func TestJournalReadWindowAsksForUTCBoundsAndDirection(t *testing.T) {
 }
 
 // TestJournalReadWindowFindsALoggedEntry writes one entry through logger(1)
-// and reads it back from the system journal by window, in both directions.
+// and reads it back by window, in both directions, from the journal source
+// that holds it. journald files an entry from a regular user (uid 1000 and
+// up) in that user's own journal when the journal is persistent and
+// SplitMode=uid, the default; otherwise it goes to the system journal. The
+// hosted Ubuntu runner logs as uid 1001 with a persistent journal, so there
+// the entry is in the user journal and the system source rightly lacks it.
 func TestJournalReadWindowFindsALoggedEntry(t *testing.T) {
-	source := nativePlatformSourceAdapters(execNativeCommandRunner{})["linux/system-journal"].(*journalSource)
+	adapters := nativePlatformSourceAdapters(execNativeCommandRunner{})
+	source := adapters["linux/system-journal"].(*journalSource)
 	if _, err := source.Describe(context.Background()); err != nil {
 		t.Skipf("journalctl unavailable: %v", err)
 	}
@@ -233,16 +239,27 @@ func TestJournalReadWindowFindsALoggedEntry(t *testing.T) {
 		}
 		return -1
 	}
-	entries, _, err := source.readWindow(ctx, from, time.Now().Add(time.Minute), true, 10000)
-	if errors.Is(err, ErrSourcePermissionDenied) {
-		t.Skipf("system journal not readable: %v", err)
-	}
-	if err != nil {
-		t.Fatal(err)
+	var entries []SourceEntry
+	searched := []string{}
+	for _, id := range []string{"linux/system-journal", "linux/user-journal"} {
+		candidate := adapters[id].(*journalSource)
+		found, _, err := candidate.readWindow(ctx, from, time.Now().Add(time.Minute), true, 10000)
+		if errors.Is(err, ErrSourcePermissionDenied) {
+			t.Skipf("%s not readable: %v", id, err)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		searched = append(searched, fmt.Sprintf("%s: %d entries", id, len(found)))
+		if find(found) >= 0 {
+			source, entries = candidate, found
+			break
+		}
 	}
 	if i := find(entries); i < 0 || entries[i].Record.Msg != "window entry "+tag {
-		t.Fatalf("logged entry not found in %d entries", len(entries))
+		t.Fatalf("logged entry not found (%s)", strings.Join(searched, "; "))
 	}
+	t.Logf("found in %s", source.id)
 	entries, _, err = source.readWindow(ctx, from, time.Now().Add(time.Minute), false, 10000)
 	if err != nil || find(entries) < 0 {
 		t.Fatalf("oldest-first window: %d entries, %v", len(entries), err)

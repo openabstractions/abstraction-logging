@@ -1,7 +1,6 @@
 package store
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 
@@ -23,27 +22,6 @@ const redactedValue = redact.Placeholder
 // privateSuffix marks an attribute that only its emitter and the person read
 // (ruling O4 of 2026-11-22, LOG-P12).
 const privateSuffix = ".private"
-
-// secretWords are words a key's last segment holds anywhere when its whole
-// value is a secret; secretEndings are the segment itself or its end after
-// "_" (OWASP Logging Cheat Sheet). "-" reads as "_" and case does not matter.
-var (
-	secretWords   = []string{"password", "passwd", "passphrase", "secret"}
-	secretEndings = []string{"token", "authorization", "auth", "cookie", "set_cookie", "api_key", "apikey", "access_key", "secret_key", "private_key", "signing_key", "credentials"}
-)
-
-// measurementAttrs are exact attribute keys whose value is a measurement,
-// kept although the key's last segment names a secret word.
-var measurementAttrs = map[string]bool{
-	"gen_ai.server.time_to_first_token": true,
-}
-
-// googleKey is a Google API key, a shape go-core redact leaves to callers.
-var googleKey = regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)
-
-// shapeHints are lower-case fragments at least one of which any text that
-// redact.Values or googleKey changes contains; text with none is skipped.
-var shapeHints = []string{"key", "auth", "pass", "pw", "sig", "token", "secret", "credential", "cookie", "bearer", "://", "eyj", "akia", "asia", "hf_", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xox", "aiza"}
 
 // Redact returns r with the secrets of the service's catalogue replaced by
 // "[redacted]": every value of an attribute whose key names a secret, and
@@ -130,46 +108,16 @@ func redactIdentity(in Identity) (Identity, bool) {
 	return out, true
 }
 
-// secretKey reports whether an attribute key names a secret. A key marked
-// private is judged by the key it marks.
-func secretKey(k string) bool {
-	if measurementAttrs[strings.ToLower(k)] {
-		return false
-	}
-	k = strings.TrimSuffix(strings.ToLower(k), privateSuffix)
-	if i := strings.LastIndexByte(k, '.'); i >= 0 {
-		k = k[i+1:]
-	}
-	k = strings.ReplaceAll(k, "-", "_")
-	for _, word := range secretWords {
-		if strings.Contains(k, word) {
-			return true
-		}
-	}
-	for _, word := range secretEndings {
-		if k == word || strings.HasSuffix(k, "_"+word) {
-			return true
-		}
-	}
-	return false
-}
+// secretKey reports whether an attribute key names a secret in OA's one
+// redaction catalogue, which judges a key marked private by the key it
+// marks.
+func secretKey(k string) bool { return redact.SecretName(k) }
 
 func redactText(s string) (string, bool) {
 	if len(s) < 4 {
 		return s, false
 	}
-	lower := strings.ToLower(s)
-	hinted := false
-	for _, hint := range shapeHints {
-		if strings.Contains(lower, hint) {
-			hinted = true
-			break
-		}
-	}
-	if !hinted {
-		return s, false
-	}
-	out := googleKey.ReplaceAllString(redact.Values(s), redactedValue)
+	out := redact.Values(s)
 	return out, out != s
 }
 
