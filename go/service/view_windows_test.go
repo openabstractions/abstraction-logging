@@ -143,10 +143,14 @@ func TestViewInterleavesOARecordsAndTheEventLog(t *testing.T) {
 		}
 	}
 
-	// Paging toward older rows returns every row once.
+	// Paging toward older rows returns every row once, to the end of the
+	// selection: other programs may have added many Application log rows.
 	seen := map[string]int{}
 	cursor := ""
-	for i := 0; i < 50; i++ {
+	for i := 0; ; i++ {
+		if t.Context().Err() != nil {
+			t.Fatal("the walk did not reach the end within the test's time")
+		}
 		page, err := views.Read(selection, cursor, 2)
 		if err != nil || page.Outcome != wire.ViewOutcomePage {
 			t.Fatalf("page %d: %+v %v", i, page.Outcome, err)
