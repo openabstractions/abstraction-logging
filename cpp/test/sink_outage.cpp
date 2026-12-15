@@ -615,6 +615,40 @@ void codec_refusal() {
           "codec refusal: " + counts_text(c));
 }
 
+// A record over 1 MiB is over what its endpoint accepts. The transport refuses
+// it as TooLarge before it connects; the record is tried once, counted failed
+// and leaves the queue.
+void too_large_record_is_dropped_once() {
+    std::mutex mutex;
+    std::vector<std::string> delivered;
+    int attempts = 0, rebinds = 0;
+    logging::AsyncOptions async;
+    async.on_failure = [](std::exception_ptr, const logging::HandlerCounts&) { check(false, "too large record: a failure transition"); };
+    logging::AsyncHandler::Writer writer = [&](const logging::Record& record) {
+        if (record.msg == "large") {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                ++attempts;
+            }
+            auto transport = abstraction::ipc::FrameTransport("oa-logging-test-never-connected", 1000).with_sessions(false);
+            transport.write_frame(std::string((std::size_t(1) << 20) + 1, 'x'));
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        delivered.push_back(record.msg);
+    };
+    logging::AsyncHandler handler(writer, [&]() {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++rebinds;
+        return writer;
+    }, async);
+    for (const char* message : {"one", "large", "two"}) handler.log(0, message);
+    const auto c = handler.close(5s);
+    std::lock_guard<std::mutex> lock(mutex);
+    check(c.written == 2 && c.failed == 1 && !c.failing && attempts == 1 && rebinds == 0 &&
+              delivered == std::vector<std::string>{"one", "two"},
+          "too large record: " + counts_text(c) + ", attempts " + std::to_string(attempts));
+}
+
 // Another InvalidArgument failure, one the transport does not assert happened
 // before sending, keeps its record and is retried [security review B1].
 void other_invalid_argument_is_retried() {
@@ -720,6 +754,7 @@ int main(int argc, char** argv) {
     hung_writer();
     nonpositive_options();
     codec_refusal();
+    too_large_record_is_dropped_once();
     other_invalid_argument_is_retried();
     message_cut();
     if (argc == 3) {

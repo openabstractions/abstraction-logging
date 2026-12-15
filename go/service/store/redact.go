@@ -32,6 +32,12 @@ var (
 	secretEndings = []string{"token", "authorization", "auth", "cookie", "set_cookie", "api_key", "apikey", "access_key", "secret_key", "private_key", "signing_key", "credentials"}
 )
 
+// measurementAttrs are exact attribute keys whose value is a measurement,
+// kept although the key's last segment names a secret word.
+var measurementAttrs = map[string]bool{
+	"gen_ai.server.time_to_first_token": true,
+}
+
 // googleKey is a Google API key, a shape go-core redact leaves to callers.
 var googleKey = regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)
 
@@ -127,6 +133,9 @@ func redactIdentity(in Identity) (Identity, bool) {
 // secretKey reports whether an attribute key names a secret. A key marked
 // private is judged by the key it marks.
 func secretKey(k string) bool {
+	if measurementAttrs[strings.ToLower(k)] {
+		return false
+	}
 	k = strings.TrimSuffix(strings.ToLower(k), privateSuffix)
 	if i := strings.LastIndexByte(k, '.'); i >= 0 {
 		k = k[i+1:]

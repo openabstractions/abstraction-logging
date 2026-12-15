@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -357,7 +358,7 @@ func (v *viewRequest) decide(ctx context.Context) error {
 				v.refused = append(v.refused, program)
 				continue
 			}
-			if !v.person && !v.ownRecords(v.peer, target.Program, v.caller) {
+			if !v.person && !v.ownRecords(v.peer, target.Program, v.caller) && !v.imageReader(v.peer, target.Program) {
 				if _, err := v.applicationPolicy.Check(ctx, v.peer, ApplicationHistoryQuery{Selection: wire.ApplicationLogSelectionOneApp, Target: target}); err != nil {
 					if unavailable(err) {
 						return errViewUnavailable
@@ -436,10 +437,15 @@ func (v *viewRequest) admits(ctx context.Context, emitter *logstore.Emitter) boo
 	}
 	resource := emitter.Resource()
 	key := string(logstore.EncodeApplicationResource(resource))
+	if !v.person && emitter.Subject != "" && !v.ownRecords(v.peer, resource.Program, v.caller) && v.imageReader(v.peer, resource.Program) {
+		// A row about another caller's request stays with that caller and
+		// the person.
+		return false
+	}
 	if allowed, ok := v.decided[key]; ok {
 		return allowed
 	}
-	allowed := v.person || v.ownRecords(v.peer, resource.Program, v.caller)
+	allowed := v.person || v.ownRecords(v.peer, resource.Program, v.caller) || v.imageReader(v.peer, resource.Program)
 	if !allowed && !(v.boxed && len(v.selection.Programs) == 0) {
 		query := ApplicationHistoryQuery{Selection: wire.ApplicationLogSelectionAllApps, Emitters: []wire.ApplicationLogResource{resource}}
 		if len(v.selection.Programs) > 0 {
@@ -451,6 +457,12 @@ func (v *viewRequest) admits(ctx context.Context, emitter *logstore.Emitter) boo
 		}
 	}
 	v.decided[key] = allowed
+	serving := v.applicationPolicy.ServingProgram
+	if !allowed && len(v.selection.Programs) == 0 && serving != "" && identity.SameSubjectProgram(resource.Program, serving) && !slices.Contains(v.refused, serving) {
+		// The runtime's own rows are left out for lack of permission: the
+		// page names it, so an empty view is never mistaken for no rows.
+		v.refused = append(v.refused, serving)
+	}
 	return allowed
 }
 

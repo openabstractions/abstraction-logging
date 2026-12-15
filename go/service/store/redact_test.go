@@ -84,3 +84,41 @@ func TestRedactionCoversTheRuntimesDirectWrites(t *testing.T) {
 		}
 	}
 }
+
+// A speed measurement keeps its number on the write path; a secret under a
+// token name stays redacted even when its value reads as a number.
+func TestRedactionKeepsSpeedMeasurements(t *testing.T) {
+	s, _ := openTiered(t, filepath.Join(t.TempDir(), "records.jsonl"), 64<<20, TierPolicy{})
+	out, err := WithEmitter(s, tierEmitter(t, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Write(Record{Schema: 1, Msg: "model call", Attrs: map[string]string{
+		"gen_ai.server.time_to_first_token": "0.014",
+		"token":                             "12345",
+		"access_token":                      "67890",
+		"api_token":                         "24680",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range allRows(t, s) {
+		if row.Record.Attrs["gen_ai.server.time_to_first_token"] != "0.014" {
+			t.Fatalf("stored %+v", row.Record.Attrs)
+		}
+		for _, k := range []string{"token", "access_token", "api_token"} {
+			if row.Record.Attrs[k] != redactedValue {
+				t.Fatalf("%s stored %+v", k, row.Record.Attrs)
+			}
+		}
+	}
+	for _, m := range s.ReadMemory(MemoryQuery{Limit: 10}).Records {
+		if m.Record.Attrs["gen_ai.server.time_to_first_token"] != "0.014" {
+			t.Fatalf("ring %+v", m.Record.Attrs)
+		}
+		for _, k := range []string{"token", "access_token", "api_token"} {
+			if m.Record.Attrs[k] != redactedValue {
+				t.Fatalf("ring %s %+v", k, m.Record.Attrs)
+			}
+		}
+	}
+}

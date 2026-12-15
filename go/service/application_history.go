@@ -57,6 +57,12 @@ type ApplicationHistoryPolicy struct {
 	// ServingProgram, LOG-P11's own-records rule and LOG-P12's emitter match
 	// admit only a peer Serving accepts. Nil admits nobody this way.
 	Serving func(*identity.Peer) bool
+	// SameImage reports whether peer runs the runtime's own image: the
+	// same held image file, by file identity and digest. Such a reader,
+	// the account's own CLI, reads the runtime's rows as its own program
+	// in the view, except rows about another caller's requests and private
+	// values. Nil admits nobody this way.
+	SameImage func(*identity.Peer) bool
 }
 type applicationHistoryProvider interface {
 	ApplicationHistoryAvailable() bool
@@ -663,6 +669,15 @@ func ServingProcess(self identity.Process) func(*identity.Peer) bool {
 }
 
 // ownProgram is LOG-P11's file-identity comparison.
+// imageReader reports whether peer, other than the serving process, reads
+// the runtime's records as its own program because it runs the runtime's
+// image.
+func (r *receiver) imageReader(peer *identity.Peer, target string) bool {
+	serving := r.applicationPolicy.ServingProgram
+	return peer != nil && serving != "" && identity.SameSubjectProgram(target, serving) &&
+		r.applicationPolicy.SameImage != nil && r.applicationPolicy.SameImage(peer)
+}
+
 func ownProgram(target, caller string) bool {
 	return identity.SameSubjectProgram(target, caller) && !identity.ScriptHostProgram(caller, identity.Code{})
 }
