@@ -152,7 +152,7 @@ func (h *Host) Serve(ctx context.Context) error {
 					switch name {
 					case "abstraction.logging/reader@1", "abstraction.logging/observer@1", "abstraction.logging/reader@2", "abstraction.logging/observer@2", "abstraction.logging/source-reader@1", "abstraction.logging/crash@1", "abstraction.logging/package@1", "abstraction.logging/view@1", wire.EndpointContract, "abstraction.facade/endpoint@2":
 						var reply []byte
-						reply, err = wire.ServeEndpoint(call.Frame, "openabstractions", "",
+						reply, err = wire.ServeEndpointContext(listen.CallContext(call), call.Frame, "openabstractions", "",
 							&wire.SinkDispatcher{Handler: handler},
 							&wire.HistoryReaderDispatcher{Handler: handler},
 							&wire.HistoryObserverDispatcher{Handler: handler},

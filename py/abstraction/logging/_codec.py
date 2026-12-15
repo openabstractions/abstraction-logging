@@ -2901,13 +2901,15 @@ class Refusal(ValueError):
 
 
 class _Reader:
-    __slots__ = ("buf", "pos", "depth", "limit")
+    __slots__ = ("buf", "pos", "depth", "proven", "proven_end", "limit")
 
     def __init__(self, buf):
         self.buf = buf
         self.pos = 0
         self.depth = 0
         self.limit = _DEPTH_LIMIT
+        self.proven = 0
+        self.proven_end = 0
 
     def refuse(self, word):
         return Refusal(word, self.pos)
@@ -8892,7 +8894,6 @@ def _encode_attestation_at(v, depth):
     _check_attestation(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_attestation(out, v, depth)
-    _decode_attestation_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -8927,7 +8928,6 @@ def _encode_record_at(v, depth):
     _check_record(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_record(out, v, depth)
-    _decode_record_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -8962,7 +8962,6 @@ def _encode_crash_at(v, depth):
     _check_crash(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_crash(out, v, depth)
-    _decode_crash_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -8997,7 +8996,6 @@ def _encode_page_at(v, depth):
     _check_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_page(out, v, depth)
-    _decode_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9032,7 +9030,6 @@ def _encode_history_usage_at(v, depth):
     _check_history_usage(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_history_usage(out, v, depth)
-    _decode_history_usage_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9067,7 +9064,6 @@ def _encode_history_usage_result_at(v, depth):
     _check_history_usage_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_history_usage_result(out, v, depth)
-    _decode_history_usage_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9102,7 +9098,6 @@ def _encode_application_log_target_at(v, depth):
     _check_application_log_target(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_application_log_target(out, v, depth)
-    _decode_application_log_target_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9137,7 +9132,6 @@ def _encode_application_log_resource_at(v, depth):
     _check_application_log_resource(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_application_log_resource(out, v, depth)
-    _decode_application_log_resource_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9172,7 +9166,6 @@ def _encode_application_log_page_at(v, depth):
     _check_application_log_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_application_log_page(out, v, depth)
-    _decode_application_log_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9207,7 +9200,6 @@ def _encode_complete_log_page_at(v, depth):
     _check_complete_log_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_complete_log_page(out, v, depth)
-    _decode_complete_log_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9242,7 +9234,6 @@ def _encode_application_memory_page_at(v, depth):
     _check_application_memory_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_application_memory_page(out, v, depth)
-    _decode_application_memory_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9277,7 +9268,6 @@ def _encode_source_descriptor_at(v, depth):
     _check_source_descriptor(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_source_descriptor(out, v, depth)
-    _decode_source_descriptor_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9312,7 +9302,6 @@ def _encode_source_catalog_at(v, depth):
     _check_source_catalog(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_source_catalog(out, v, depth)
-    _decode_source_catalog_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9347,7 +9336,6 @@ def _encode_producer_claim_at(v, depth):
     _check_producer_claim(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_producer_claim(out, v, depth)
-    _decode_producer_claim_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9382,7 +9370,6 @@ def _encode_source_record_at(v, depth):
     _check_source_record(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_source_record(out, v, depth)
-    _decode_source_record_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9417,7 +9404,6 @@ def _encode_source_page_at(v, depth):
     _check_source_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_source_page(out, v, depth)
-    _decode_source_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9452,7 +9438,6 @@ def _encode_view_row_at(v, depth):
     _check_view_row(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_view_row(out, v, depth)
-    _decode_view_row_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9487,7 +9472,6 @@ def _encode_package_request_at(v, depth):
     _check_package_request(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_package_request(out, v, depth)
-    _decode_package_request_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9522,7 +9506,6 @@ def _encode_package_preparation_at(v, depth):
     _check_package_preparation(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_package_preparation(out, v, depth)
-    _decode_package_preparation_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9557,7 +9540,6 @@ def _encode_package_chunk_at(v, depth):
     _check_package_chunk(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_package_chunk(out, v, depth)
-    _decode_package_chunk_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9592,7 +9574,6 @@ def _encode_package_item_at(v, depth):
     _check_package_item(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_package_item(out, v, depth)
-    _decode_package_item_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9627,7 +9608,6 @@ def _encode_package_count_at(v, depth):
     _check_package_count(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_package_count(out, v, depth)
-    _decode_package_count_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9662,7 +9642,6 @@ def _encode_package_member_at(v, depth):
     _check_package_member(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_package_member(out, v, depth)
-    _decode_package_member_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9697,7 +9676,6 @@ def _encode_package_manifest_at(v, depth):
     _check_package_manifest(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_package_manifest(out, v, depth)
-    _decode_package_manifest_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9732,7 +9710,6 @@ def _encode_view_selection_at(v, depth):
     _check_view_selection(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_view_selection(out, v, depth)
-    _decode_view_selection_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -9767,7 +9744,6 @@ def _encode_view_page_at(v, depth):
     _check_view_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_view_page(out, v, depth)
-    _decode_view_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
