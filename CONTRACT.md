@@ -1025,8 +1025,7 @@ or 1 MiB. It is additive under CONV-V1; an earlier `reader@2` answers
 Held by: `go/service/store/ring_read_test.go`,
 `abstraction-facade/go/runtime/log_memory_read_test.go`,
 `serve/logs_memory_test.go`, `serve/logs_memory_panel_windows_test.go`,
-`serve/logs_panel_runtime_windows_test.go`, `monitor/logging_memory_test.go` and
-`mcp-gateway/gateway/internal/agentconn/agent_start_capture_ring_test.go`.
+`serve/logs_panel_runtime_windows_test.go` and `monitor/logging_memory_test.go`.
 
 **[LOG-P12] Private values.** An attribute whose key ends `.private` is
 stored as written and reaches only the record's emitter and the person's own
