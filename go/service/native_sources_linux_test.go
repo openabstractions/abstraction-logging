@@ -3,6 +3,7 @@
 package service
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -192,13 +193,38 @@ func TestJournalReadWindowFindsALoggedEntry(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/logger"); err != nil {
 		t.Skip("logger unavailable")
 	}
+	// journalctl run by a user outside the journal groups shows only that
+	// user's own journal and says so on stderr.
+	var probeErr strings.Builder
+	probe := exec.Command("journalctl", "--system", "-n", "1", "-o", "cat")
+	probe.Stderr = &probeErr
+	if err := probe.Run(); err != nil || strings.Contains(probeErr.String(), "insufficient permissions") || strings.Contains(probeErr.String(), "not seeing messages") {
+		t.Skipf("system journal not readable by this user: %v %s", err, probeErr.String())
+	}
 	tag := fmt.Sprintf("oatestlognative%d", time.Now().UnixNano())
 	from := time.Now().Add(-time.Minute)
+	ctx := t.Context()
+	// Follow the journal for the tag from before the write, so the entry is
+	// seen once journald stores it, whichever process runs first.
+	follow := exec.CommandContext(ctx, "journalctl", "-f", "-q", "-o", "cat", "-t", tag, "--since", fmt.Sprintf("@%d", from.Unix()))
+	followed, err := follow.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := follow.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		//unchecked: the follower is stopped here and its exit carries nothing
+		_ = follow.Process.Kill()
+		_ = follow.Wait()
+	})
 	if out, err := exec.Command("/usr/bin/logger", "-t", tag, "window entry "+tag).CombinedOutput(); err != nil {
 		t.Skipf("logger: %v %s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	if line, err := bufio.NewReader(followed).ReadString('\n'); err != nil || strings.TrimSpace(line) != "window entry "+tag {
+		t.Fatalf("the journal did not store the entry: %q %v", line, err)
+	}
 	find := func(entries []SourceEntry) int {
 		for i, entry := range entries {
 			if entry.Record.Attrs["SYSLOG_IDENTIFIER"] == tag {
@@ -207,26 +233,17 @@ func TestJournalReadWindowFindsALoggedEntry(t *testing.T) {
 		}
 		return -1
 	}
-	for attempt := 0; ; attempt++ {
-		entries, _, err := source.readWindow(ctx, from, time.Now().Add(time.Minute), true, 10000)
-		if errors.Is(err, ErrSourcePermissionDenied) {
-			t.Skipf("system journal not readable: %v", err)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if i := find(entries); i >= 0 {
-			if entries[i].Record.Msg != "window entry "+tag {
-				t.Fatalf("entry %+v", entries[i])
-			}
-			break
-		}
-		if attempt == 50 {
-			t.Fatalf("logged entry not found in %d entries", len(entries))
-		}
-		time.Sleep(200 * time.Millisecond)
+	entries, _, err := source.readWindow(ctx, from, time.Now().Add(time.Minute), true, 10000)
+	if errors.Is(err, ErrSourcePermissionDenied) {
+		t.Skipf("system journal not readable: %v", err)
 	}
-	entries, _, err := source.readWindow(ctx, from, time.Now().Add(time.Minute), false, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := find(entries); i < 0 || entries[i].Record.Msg != "window entry "+tag {
+		t.Fatalf("logged entry not found in %d entries", len(entries))
+	}
+	entries, _, err = source.readWindow(ctx, from, time.Now().Add(time.Minute), false, 10000)
 	if err != nil || find(entries) < 0 {
 		t.Fatalf("oldest-first window: %d entries, %v", len(entries), err)
 	}

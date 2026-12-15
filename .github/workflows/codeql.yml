@@ -50,161 +50,127 @@ jobs:
         if: matrix.language == 'c-cpp'
         env:
           MODULE: ${{ github.event.repository.name }}/go
-          # identity's IPC and facade's resolution headers every client compiles against, rights for config; facade's aggregate includes the rest.
-          SIBLINGS: ${{ github.event.repository.name == 'abstraction-facade' && 'abstraction-identity abstraction-job abstraction-logging abstraction-config abstraction-router abstraction-storage abstraction-model abstraction-download abstraction-rights' || github.event.repository.name == 'abstraction-config' && 'abstraction-identity abstraction-facade abstraction-rights' || 'abstraction-identity abstraction-facade' }}
         run: |
+          # The siblings are the abstraction-* folders this repository's CMake
+          # files name, with identity and facade, whose headers every client
+          # compiles against.
+          own="${MODULE%/go}"
+          cmake_names() {
+            grep -rhoE --include=CMakeLists.txt --include='*.cmake' 'abstraction-[a-z0-9-]+' "$1" 2>/dev/null || true
+          }
+          SIBLINGS=$( { echo abstraction-identity; echo abstraction-facade; cmake_names "$own/cpp"; } | grep -vx "$own" | sort -u | tr '\n' ' ')
+          echo "siblings: $SIBLINGS"
           # Each sibling at the release tag of the version this repository's
           # go.mod requires: the dependency is declared once, in the manifest,
           # and CI builds what an adopter of those versions builds (VISION
           # 2026-10-08). A repository's C++ sources ship at its Go module's tag:
-          # go/vX for a module under go/, vX for a root module. It runs with the
-          # Go toolchain setup-go installed, which every runner and the stage have.
+          # go/vX for a module under go/, vX for a root module.
           # A release_candidate's siblings are their release_candidate heads, as
           # scripts/nightly_workspace.py builds its Go modules.
           if [ "$GITHUB_REF" = refs/heads/release_candidate ]; then
             for name in $SIBLINGS; do echo "${name#abstraction-}=release_candidate"; done | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
-          mkdir -p "$RUNNER_TEMP/siblings"
-          cat > "$RUNNER_TEMP/siblings/main.go" <<'GO'
-          package main
-
-          import (
-          	"encoding/json"
-          	"fmt"
-          	"os"
-          	"os/exec"
-          	"regexp"
-          	"strings"
-          )
-
-          func main() {
-          	cmd := exec.Command("go", "mod", "edit", "-json")
-          	cmd.Dir = os.Args[1]
-          	raw, err := cmd.Output()
-          	if err != nil {
-          		fmt.Fprintln(os.Stderr, "FAIL go mod edit -json in", os.Args[1]+":", err)
-          		os.Exit(1)
-          	}
-          	var module struct{ Require []struct{ Path, Version string } }
-          	if err := json.Unmarshal(raw, &module); err != nil {
-          		fmt.Fprintln(os.Stderr, "FAIL", err)
-          		os.Exit(1)
-          	}
-          	sibling := regexp.MustCompile(`^github\.com/openabstractions/(abstraction-[a-z0-9-]+)(?:/(.+))?$`)
-          	pseudo := regexp.MustCompile(`\d{14}-[0-9a-f]{12}$`)
-          	tags, ranks := map[string]string{}, map[string]int{}
-          	for _, r := range module.Require {
-          		m := sibling.FindStringSubmatch(r.Path)
-          		if m == nil {
-          			continue
-          		}
-          		rank, tag := 1, r.Version
-          		if m[2] != "" {
-          			rank, tag = 2, m[2]+"/"+r.Version
-          			if m[2] == "go" {
-          				rank = 0
-          			}
-          		}
-          		if old, ok := ranks[m[1]]; !ok || rank < old {
-          			tags[m[1]], ranks[m[1]] = tag, rank
-          		}
-          	}
-          	var lines, problems []string
-          	for _, name := range os.Args[2:] {
-          		tag := tags[name]
-          		switch {
-          		case tag == "":
-          			problems = append(problems, name+" is not required by "+os.Args[1]+"/go.mod; declare its released version there")
-          		case pseudo.MatchString(tag):
-          			problems = append(problems, name+" "+tag+" is a pseudo-version, not a released tag")
-          		}
-          		lines = append(lines, strings.TrimPrefix(name, "abstraction-")+"="+tag)
-          	}
-          	if len(problems) > 0 {
-          		fmt.Fprintln(os.Stderr, "FAIL "+strings.Join(problems, "\nFAIL "))
-          		os.Exit(1)
-          	}
-          	output, err := os.OpenFile(os.Getenv("GITHUB_OUTPUT"), os.O_APPEND|os.O_WRONLY, 0)
-          	if err != nil {
-          		fmt.Fprintln(os.Stderr, "FAIL", err)
-          		os.Exit(1)
-          	}
-          	defer output.Close()
-          	fmt.Fprint(output, strings.Join(lines, "\n")+"\n")
-          	fmt.Println(strings.Join(lines, "\n"))
-          }
-          GO
-          go run "$RUNNER_TEMP/siblings/main.go" "$MODULE" $SIBLINGS
+          python3 "${MODULE%/go}/tools/nightly_workspace.py" --tags "$MODULE" $SIBLINGS
+      # One checkout per sibling the resolver names; scripts/release_ci_test.py
+      # checks every abstraction-* folder a published CMake file names has one.
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.identity != ''
         with:
           repository: openabstractions/abstraction-identity
           ref: ${{ steps.siblings.outputs.identity }}
           path: abstraction-identity
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name != 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.facade != ''
         with:
           repository: openabstractions/abstraction-facade
           ref: ${{ steps.siblings.outputs.facade }}
           path: abstraction-facade
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && (github.event.repository.name == 'abstraction-config' || github.event.repository.name == 'abstraction-facade')
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.rights != ''
         with:
           repository: openabstractions/abstraction-rights
           ref: ${{ steps.siblings.outputs.rights }}
           path: abstraction-rights
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.job != ''
         with:
           repository: openabstractions/abstraction-job
           ref: ${{ steps.siblings.outputs.job }}
           path: abstraction-job
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.logging != ''
         with:
           repository: openabstractions/abstraction-logging
           ref: ${{ steps.siblings.outputs.logging }}
           path: abstraction-logging
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.config != ''
         with:
           repository: openabstractions/abstraction-config
           ref: ${{ steps.siblings.outputs.config }}
           path: abstraction-config
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.router != ''
         with:
           repository: openabstractions/abstraction-router
           ref: ${{ steps.siblings.outputs.router }}
           path: abstraction-router
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.storage != ''
         with:
           repository: openabstractions/abstraction-storage
           ref: ${{ steps.siblings.outputs.storage }}
           path: abstraction-storage
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.model != ''
         with:
           repository: openabstractions/abstraction-model
           ref: ${{ steps.siblings.outputs.model }}
           path: abstraction-model
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.download != ''
         with:
           repository: openabstractions/abstraction-download
           ref: ${{ steps.siblings.outputs.download }}
           path: abstraction-download
+          persist-credentials: false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.asks != ''
+        with:
+          repository: openabstractions/abstraction-asks
+          ref: ${{ steps.siblings.outputs.asks }}
+          path: abstraction-asks
+          persist-credentials: false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.credentials != ''
+        with:
+          repository: openabstractions/abstraction-credentials
+          ref: ${{ steps.siblings.outputs.credentials }}
+          path: abstraction-credentials
+          persist-credentials: false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.inference != ''
+        with:
+          repository: openabstractions/abstraction-inference
+          ref: ${{ steps.siblings.outputs.inference }}
+          path: abstraction-inference
+          persist-credentials: false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        if: matrix.language == 'c-cpp' && steps.siblings.outputs.resource != ''
+        with:
+          repository: openabstractions/abstraction-resource
+          ref: ${{ steps.siblings.outputs.resource }}
+          path: abstraction-resource
           persist-credentials: false
       - uses: github/codeql-action/init@311b4ee155dcdab395044f00946f664bd51ff173 # v4
         with:
@@ -235,14 +201,11 @@ jobs:
           capability="${REPOSITORY#abstraction-}"
           printf '#include <abstraction/%s/client.hpp>\nint main() { return 0; }\n' "$capability" > "$REPOSITORY/cpp/codeql_client.cpp"
           includes=(-I "$REPOSITORY/cpp/include" -I "$REPOSITORY/cpp" -I abstraction-identity/cpp/include -I abstraction-identity/cpp)
-          if [ "$capability" = config ]; then
-            includes+=(-I abstraction-rights/cpp/include -I abstraction-rights/cpp)
-          fi
-          if [ "$capability" = facade ]; then
-            for dependency in logging config router job model download storage rights; do
-              includes+=(-I "abstraction-$dependency/cpp/include" -I "abstraction-$dependency/cpp")
-            done
-          fi
+          for sibling in abstraction-*/; do
+            sibling="${sibling%/}"
+            [ "$sibling" = "$REPOSITORY" ] || [ "$sibling" = abstraction-identity ] && continue
+            includes+=(-I "$sibling/cpp/include" -I "$sibling/cpp")
+          done
           g++ -std=c++17 "${includes[@]}" -c "$REPOSITORY/cpp/codeql_client.cpp" -o "$RUNNER_TEMP/codeql_client.o"
       - uses: github/codeql-action/analyze@311b4ee155dcdab395044f00946f664bd51ff173 # v4
         with:
