@@ -13,7 +13,6 @@ import (
 
 	facade "github.com/openabstractions/abstraction-facade/go-core/go/abstraction/facade"
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
-	"github.com/openabstractions/abstraction-facade/go/client"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
@@ -105,7 +104,7 @@ func TestNativeFallbackHandsOverWhenTheServiceIsOffered(t *testing.T) {
 	resolver := listen.Endpoint(fmt.Sprintf("lnfr-%d", os.Getpid()))
 	stop := startCatalogResolver(t, resolver, nil)
 	var out lockedBuffer
-	h := logging.NewDefaultHandler(&logging.Options{Program: "handover", Machine: client.NewVerified(resolver, thisProgram(t)), Native: slog.NewTextHandler(&out, nil)})
+	h := logging.NewDefaultHandler(&logging.Options{Program: "handover", Machine: resolution.NewVerified(resolver, thisProgram(t)), Native: slog.NewTextHandler(&out, nil)})
 	logger := slog.New(h)
 	logger.Info("before the service")
 	waitFor(t, "the native record", func() bool { return h.Counts().Native == 1 })

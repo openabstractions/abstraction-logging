@@ -76,3 +76,32 @@ func TestQuietTieredStoreStopsItsBatchClock(t *testing.T) {
 		t.Fatal("an open level notice window kept the batch clock running")
 	}
 }
+
+// A tiered store whose only pending work is a written batch waiting for its
+// sync sleeps until the sync is due: its worker reads no clock while the
+// sync waits.
+func TestUnsyncedTieredStoreSleepsUntilItsSync(t *testing.T) {
+	clock := &countedTierClock{tierClock: tierClock{now: time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)}}
+	maxUse := int64(64 << 20)
+	s, err := OpenTieredFileSink(filepath.Join(t.TempDir(), "records.jsonl"), ResolvedLogsRetention{MaxUse: &maxUse},
+		TierPolicy{Now: clock.Now, BatchInterval: 20 * time.Millisecond, CollapseWindow: time.Millisecond, Report: func(err error) { t.Logf("store report: %v", err) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.AdmitAttributed(tierRecord(LevelWarn, "first"), tierEmitter(t, "app")); err != nil {
+		t.Fatal(err)
+	}
+	// The test binary's deadline bounds this wait.
+	for len(allRows(t, s)) < 1 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The record's repeat group closes; the sync stays 30 seconds away.
+	clock.Add(time.Second)
+	for range 250 {
+		if clock.still(100 * time.Millisecond) {
+			return
+		}
+	}
+	t.Fatal("the batch clock kept running while the written rows waited for their sync")
+}

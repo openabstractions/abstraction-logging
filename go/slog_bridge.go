@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/openabstractions/abstraction-facade/go/client"
+	"github.com/openabstractions/abstraction-facade/go-core/resolution"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
 
@@ -45,10 +45,10 @@ type Options struct {
 	Job string
 	// Claim overrides the computed hop-0 attestation, for tests.
 	Claim *wire.Attestation
-	// Machine is the facade Machine a handler bound through the facade
+	// Machine is the service resolver a handler bound through the facade
 	// (Default, NewDefaultHandler, Resolve) resolves "abstraction.logging/sink@1" through.
-	// Nil is client.Discover(), the installed runtime. Other handlers ignore it.
-	Machine *client.Machine
+	// Nil is resolution.Discover(), the installed runtime. Other handlers ignore it.
+	Machine resolution.ServiceResolver
 	// OnFailure, OnRecovery and OnOverflow receive the transitions of a handler
 	// bound through the facade (Default, NewDefaultHandler, Resolve); see
 	// AsyncOptions. With none set, each transition is one line on standard

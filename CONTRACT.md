@@ -61,7 +61,7 @@ oversized record is shrunk rather than split.
 number. A reader that meets a number it does not understand MUST refuse the
 whole record rather than reading the fields it recognises. These lines are
 the interface between programs not built together. A newer writer's record
-must not be silently misread by an older reader.
+must not be silently misread by an earlier reader.
 
 **[LOG-R3] A level is a number, not a name.** The scale is the one `slog`
 uses — debug -4, info 0, warn 4, error 8 — because names do not survive
@@ -362,12 +362,12 @@ Held by: `go/service/store/tiered_recovery_time_test.go`,
 **[LOG-S15] Native logger when no service is offered.** A service sink
 given the native logger an adopter installs beside the facade MUST send its
 records to that logger while the machine answers that it offers no logging
-service before its first binding, and only then (owner decision,
+service before its first binding, and only then (owner ruling,
 2026-09-15). The answer is one of:
 no trusted runtime installation, a platform no runtime supports, or the
 resolver's `unavailable`. Every other outcome stays the resolution error of
 `LOG-S11`: `forbidden`, `incompatible`, `not_ready`, a trust failure, a
-resolver timeout or transport error, a failed runtime start, and a write
+resolver deadline or transport error, a failed runtime start, and a write
 failure after a successful binding.
 
 - The native logger is the only switch, and the facade ships none.
@@ -401,7 +401,7 @@ its bytes are absent. Rows that may be saved have no position in this
 run's saved history. After a restart a whole member joins saved history
 in ordinary file order. The store releases pending reservations and
 never retries those rows. A caller that retries can create a duplicate.
-A direct runtime write reports which result applies. After a failed
+A direct runtime write reports which outcome applies. After a failed
 sync the host reports that earlier saved rows may be lost on computer
 stop. A later successful sync does not establish their durability.
 Application rows stay in the normal memory ring for its usual lifetime.
@@ -907,7 +907,7 @@ Selection admission is checked even for an empty or wholly excluded page.
 
 `ReadComplete` answers `gap` without records or cursor movement when the store
 knows of a gap anywhere in retained history at the end of the scan. The gate
-rechecks the caller's rights before returning that result. A full read starts
+rechecks the caller's rights before returning that output. A full read starts
 with an empty cursor and returns `page` on every continuation through `at_end`.
 It covers the selected app's retained rows as read by those pages. Rows already
 removed by the app's quota lie outside that history.
@@ -951,7 +951,7 @@ empty cursor seeks to `since`: it skips retained segments last written before
 it and positions inside the next segment by the instant the sink wrote each
 row, starting one minute early, and still filters each row by record time.
 A time seek visits a segment whose index is held back even if its native
-write time is older than the requested window.
+write time is earlier than the requested window.
 Every row a retained sink appends, attributed or not, carries a private sink
 instant; earlier readers ignore it. The sink writes it under its append lock,
 nondecreasing in file order and continuing after a restart from the newest
@@ -964,7 +964,7 @@ own program stay under application-log@1. Held by:
 `serve/runtime_inference_log_test.go` and `serve/application_v3_gateway_audit_test.go`.
 
 `ApplicationLogPage` uses the closed `HistoryPageOutcome` vocabulary. Selection
-or collection policy denial returns `not_permitted`; a decision that cannot be
+or collection policy denial returns `not_permitted`; a rights check that cannot be
 obtained returns `unavailable`; invalid semantic bounds or selection returns
 `invalid`. Business refusals contain no records, preserve the supplied cursor
 and set `at_end` false. Caller identity and framing failures use the reply error
@@ -1014,7 +1014,7 @@ or 1 MiB. It is additive under CONV-V1; an earlier `reader@2` answers
   application-log block refuses (LOG-P6). Other operator programs, the CLI
   among them, read memory only for their own program or under an
   application-log rule, since memory records exist in no file the caller
-  could read itself (ruling O3, 4a). The decision is rechecked after every
+  could read itself (ruling O3, 4a). The ruling is rechecked after every
   wait and before records return.
 - The person's own log viewer also reads the runtime's own records through
   `Read` and `Observe` under the same admission and recheck. No other target
@@ -1026,7 +1026,7 @@ Held by: `go/service/store/ring_read_test.go`,
 `abstraction-facade/go/runtime/log_memory_read_test.go`,
 `serve/logs_memory_test.go`, `serve/logs_memory_panel_windows_test.go`,
 `serve/logs_panel_runtime_windows_test.go`, `monitor/logging_memory_test.go` and
-`mcp-gateway/agent_start_capture_ring_test.go`.
+`mcp-gateway/gateway/internal/agentconn/agent_start_capture_ring_test.go`.
 
 **[LOG-P12] Private values.** An attribute whose key ends `.private` is
 stored as written and reaches only the record's emitter and the person's own
@@ -1041,6 +1041,25 @@ path, `view@1` and `package@1` included.
 The person's viewer is the one `LOG-P11` names. Held by:
 `go/service/redaction_test.go`, `go/service/serving_test.go` and
 `serve/logs_runtime_image_windows_test.go`.
+
+**[LOG-P13] The runtime's own records.** The runtime is an emitter. Its
+services write their records as the runtime (LOG-P5). A one-app target whose
+program is the runtime's own program, compared as LOG-P11 compares it, is
+admitted for a caller permitted `abstraction.logging/history.read` on the
+exact resource `abstraction.logging/runtime`. The admission covers reader@2
+`Read`, `ReadComplete` and `ReadMemory`, observer@2 `Observe`, view@1 rows
+whose emitter is the runtime, and a package@1 that names the runtime's
+program. It is rechecked after every wait and before records return. On a
+kept agent connection the subject is the enrolled agent; the shared gateway
+image is never a subject. A box is refused `forbidden`. A deny on
+`abstraction.logging/runtime` or on `abstraction.logging/history` refuses
+every reader of these records, the person's viewer included. LOG-P12
+applies: the reader receives no `.private` value. An application-log@1 rule
+naming the runtime's program is deprecated, admits as before, and is
+removed in 0.10.0 after the rights migration rewrites it as the plain rule.
+Held by: `go/service/runtime_log_test.go`,
+`serve/runtime_log_connect_windows_test.go` and
+`mcp-gateway/gateway/logs_runtime_view_test.go`.
 
 Native Go clients and facade resolvers request exactly @2 and validate its
 bounded empty-progress pages. Resolution never falls back to @1. Generated
@@ -1074,7 +1093,7 @@ are refused by the owning profile.
 source per call. A source ID is a stable identifier supplied by the runtime;
 it is never a path or a caller-provided native query. `Sources` returns the
 fixed source catalogue with outcome `catalog` and each source's current availability.
-A catalogue-level refusal has no entries. An unavailable policy decision returns
+A catalogue-level refusal has no entries. An unavailable policy check returns
 the aggregate outcome `unavailable`. `available`
 means that the native query facility is present under the granted source
 scope. It does not promise complete capture. A later read may still receive
@@ -1106,7 +1125,7 @@ source-specific resource `source:<id>`. The separate resource prevents an
 existing grant for `abstraction.logging/history` from granting OS-source
 access. A denied catalogue entry has availability `permission_denied` and
 causes no native access attempt. A policy-denied read or current-end operation
-returns the typed outcome `not_permitted`; an unavailable rights decision uses
+returns the typed outcome `not_permitted`; an unavailable rights check uses
 `unavailable`. A known native access denial returns `forbidden`. Native access
 remains subject to the operating system's
 own permissions and entitlements.
@@ -1198,7 +1217,7 @@ L7). The service is `abstraction.logging/view@1`, `ViewReader`.
 OA records are included, a lowest level, a text and a window from `since` to
 `until` (absent: now). `include_oa` false with no sources is `invalid`. `Read`
 returns up to `max_rows` (1..256) rows newest first from `until` toward
-`since`; `next` continues toward older rows. `Observe` returns the rows
+`since`; `next` continues toward earlier rows. `Observe` returns the rows
 after its cursor, oldest first, waiting up to `wait_ms` (0..30000) for one;
 an empty cursor starts at the current end, and its continuation is
 `follow`. Every `Read` page also carries `follow`, the `Observe` cursor at

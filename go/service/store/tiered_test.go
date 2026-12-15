@@ -537,3 +537,32 @@ func TestTieredRepairsTornSegmentAndSealsLegacyActiveFile(t *testing.T) {
 		t.Fatalf("legacy active file left: %v", err)
 	}
 }
+
+// Two popups a second apart, at a keep level that persists INFO, stay two
+// rows with their own fields.
+func TestTieredKeepsEachPopupRow(t *testing.T) {
+	info := LevelInfo
+	s, clock := openTiered(t, filepath.Join(t.TempDir(), "records.jsonl"), 64<<20, TierPolicy{KeepLevel: &info})
+	runtime := tierEmitter(t, "runtime")
+	for _, id := range []string{"q1", "q2"} {
+		r := tierRecord(LevelInfo, "asks.popup.shown")
+		r.Attrs = map[string]string{"question.id": id, "popup.heading": "Allow " + id}
+		if err := s.AdmitAttributed(r, runtime); err != nil {
+			t.Fatal(err)
+		}
+		clock.Add(time.Second)
+	}
+	s.Flush()
+	clock.Add(11 * time.Second)
+	s.Flush()
+	var ids []string
+	for _, row := range allRows(t, s) {
+		if row.Record.Attrs[AttrRepeatCount] != "" {
+			t.Fatalf("a popup row was merged: %+v", row.Record)
+		}
+		ids = append(ids, row.Record.Attrs["question.id"])
+	}
+	if len(ids) != 2 || ids[0] != "q1" || ids[1] != "q2" {
+		t.Fatalf("popup rows %v", ids)
+	}
+}

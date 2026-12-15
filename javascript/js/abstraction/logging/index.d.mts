@@ -23,12 +23,12 @@ export declare class ApplicationHistoryReaderClient {
   read(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<ApplicationLogPage>;
   /** Read a single emitting program under Read's rights and bounds. Empty cursor starts the earliest retained history; end fixes the current physical end. Continue only with this method's cursor. Any withheld record of the selected program in the scanned range gives incomplete. An earlier reader@2 answers unknown_method. */
   readComplete(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<CompleteLogPage>;
-  /** Read the records this receiving runtime wrote about the proven caller's own requests, from since onward: its request records, which name a paired host by its binding name, and its application command audit. The subject is the bound caller and never an argument; records other programs wrote are excluded. Bounds, sealed cursors, gap and outcomes follow Read; the cursor also binds since. Admission is abstraction.logging/history.read on profile abstraction.logging/caller-log@1. An earlier reader@2 service answers unknown_method. */
+  /** Read the records this receiving runtime wrote about the proven caller's own requests, from since onward: its request records, which name a paired machine by its binding name, and its application command audit. The subject is the bound caller and never an argument; records other programs wrote are excluded. Bounds, sealed cursors, gap and outcomes follow Read; the cursor also binds since. Admission is abstraction.logging/history.read on profile abstraction.logging/caller-log@1. An earlier reader@2 service answers unknown_method. */
   readAboutCaller(since: string, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<ApplicationLogPage>;
   /** Return what ReadAboutCaller returns after cursor, waiting up to wait_ms for a record when the cursor is at the end. The bounds, caller binding and policy are ReadAboutCaller's. An earlier reader@2 answers unknown_method. */
   observeAboutCaller(since: string, cursor: string, maxRecords: bigint, maxBytes: bigint, waitMs: bigint): Promise<ApplicationLogPage>;
   observeAboutCallerPages(since: string, cursor: string, maxRecords: bigint, maxBytes: bigint, waitMs: bigint): AsyncIterableIterator<ApplicationLogPage>;
-  /** Read one or all emitting programs' records from the runtime's memory rings (ruling A3, 2026-11-22), every level included. memory_only true returns only records the store kept in memory alone when it admitted them. Bounds are 1..256 returned records and 1..1048576 encoded Record bytes; a page also fits one default IPC frame and may stop before max_bytes. Empty cursor starts at the oldest record held; end fixes the current end. At an empty current end the call waits up to wait_ms (0..30000) for a new record, then reads once more. Admission is application-log@1 with its per-emitter blocks, as for Read. In addition, a proven program's one-app read of its own records needs no rule, except for a shared interpreter, and the person's own log viewer, which the runtime names and which holds the reader@1 whole-history permit, reads every application's records in memory. Out-of-range bounds return invalid with the cursor preserved. A provider without memory rings returns unsupported. An earlier reader@2 service answers unknown_method. */
+  /** Read one or all emitting programs' records from the runtime's memory rings, every level included. memory_only true returns only records the store kept in memory alone when it admitted them. Bounds are 1..256 returned records and 1..1048576 encoded Record bytes; a page also fits one default IPC frame and may stop before max_bytes. Empty cursor starts at the oldest record held; end fixes the current end. At an empty current end the call waits up to wait_ms (0..30000) for a new record, then reads once more. Admission is application-log@1 with its per-emitter blocks, as for Read. In addition, a proven program's one-app read of its own records needs no rule, except for a shared interpreter, and the person's own log viewer, which the runtime names and which holds the reader@1 whole-history permit, reads every application's records in memory. Out-of-range bounds return invalid with the cursor preserved. A provider without memory rings returns unsupported. An earlier reader@2 service answers unknown_method. */
   readMemory(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint, memoryOnly: boolean, waitMs: bigint): Promise<ApplicationMemoryPage>;
 }
 
@@ -66,16 +66,16 @@ export interface ApplicationLogTarget {
   program: string;
 }
 
-// A bounded page of the runtime's memory rings (ruling A3, 2026-11-22). Records
-// come oldest first in the order the runtime admitted them. missed is true when
-// records of an application the caller may read left memory after the supplied
-// cursor and before they could be read; the page continues from the oldest
-// record still held. Empty advancing non-end pages report finite scan progress.
-// Refusals preserve the supplied cursor, contain no records and set at_end and
-// missed false. Cursors bind caller, selection, captured target, memory
-// instance and position; a runtime restart returns gap, which requires explicit
-// restart. This page stays closed within reader@2; trace queries return their
-// own struct.
+// A bounded page of the runtime's memory rings. Records come oldest first in
+// the order the runtime admitted them. missed is true when records of an
+// application the caller may read left memory after the supplied cursor and
+// before they could be read; the page continues from the oldest record still
+// held. Empty advancing non-end pages report finite scan progress. Refusals
+// preserve the supplied cursor, contain no records and set at_end and missed
+// false. Cursors bind caller, selection, captured target, memory instance and
+// position; a runtime restart returns gap, which requires explicit restart.
+// This page stays closed within reader@2; trace queries return their own
+// struct.
 export interface ApplicationMemoryPage {
   outcome: HistoryPageOutcome;
   records: Record[];
@@ -107,9 +107,10 @@ export interface Attestation {
 export type CompleteLogOutcome = (typeof CompleteLogOutcome)[keyof typeof CompleteLogOutcome];
 export declare const CompleteLogOutcome: Readonly<{ Page: "page"; Gap: "gap"; Unavailable: "unavailable"; Invalid: "invalid"; RecordTooLarge: "record_too_large"; Corrupt: "corrupt"; Unsupported: "unsupported"; Forbidden: "forbidden"; NotPermitted: "not_permitted"; OsAuthorizationRequired: "os_authorization_required"; OsAuthorizationPending: "os_authorization_pending"; Incomplete: "incomplete" }>;
 
-// A bounded one-program page. An incomplete result means a captured identity's
-// verdict would withhold a selected record in the scanned range. Refusals
-// preserve the supplied cursor, return no records and set at_end false.
+// A bounded one-program page. An incomplete result means the rights outcome for
+// a captured identity would withhold a selected record in the scanned range.
+// Refusals preserve the supplied cursor, return no records and set at_end
+// false.
 export interface CompleteLogPage {
   outcome: CompleteLogOutcome;
   records: Record[];

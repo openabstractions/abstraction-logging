@@ -1,2 +1,16 @@
+github.com/openabstractions/abstraction-cas/go v0.9.0 h1:++4My9zjBHEEIYq6xB///31+QtbyrkshyYTegZvRjeM=
+github.com/openabstractions/abstraction-cas/go v0.9.0/go.mod h1:rfiM0hGQ33b6Hviobewea1+bivrljkb8lh/oQr5KIEQ=
+github.com/openabstractions/abstraction-facade/go-core v0.9.0 h1:pSv0NqockZEsFYkFC9HjrOPQRHDbO8AOGTBuxI+97Js=
+github.com/openabstractions/abstraction-facade/go-core v0.9.0/go.mod h1:7L5iEn4E64fzUIdsX7N0qa9qfQl+iVEpUqnofzMAe4c=
+github.com/openabstractions/abstraction-identity v0.9.0 h1:f++q2w7itCUXGPIbxuq+PkPSZRp67h3qJ8LJqfEYgwU=
+github.com/openabstractions/abstraction-identity v0.9.0/go.mod h1:gv5sDQuTQqv/UY+fXY5Q74i1junNIEvf/5UsZxMxwKY=
+github.com/openabstractions/abstraction-job/go v0.9.0 h1:Y9XCuKYFnR3057J+A0C8CYIjkS+NOT5pqcYf8R21K7U=
+github.com/openabstractions/abstraction-job/go v0.9.0/go.mod h1:S/c/SLKdO9iqjQbW9vzbdxjVuzSMYRvpOU3gbPwBCiE=
+github.com/openabstractions/abstraction-resource/go/platform v0.9.0 h1:IL2QFfpHcJ7QE2UJLK/I3r7Tv4swQp8yJryp1eSBo0o=
+github.com/openabstractions/abstraction-resource/go/platform v0.9.0/go.mod h1:dIv95vlWPLtZ+0YE8nMfTkZFGh2VIZ5AWvyHKa5e4k8=
+github.com/openabstractions/abstraction-storage/go v0.9.0 h1:VaiQJoBpwFg5YEL47FunLuup2/57nzZiWzAisvs9aSY=
+github.com/openabstractions/abstraction-storage/go v0.9.0/go.mod h1:/SPFL9PM7F9cPcTzR6uT1wo+qcXWASfcCSJh6edcu10=
+github.com/openabstractions/abstraction-watch/go v0.9.0 h1:qubVlD4tNzoDW0CO9aAL6e96nbH2kve6kdZcizCkYps=
+github.com/openabstractions/abstraction-watch/go v0.9.0/go.mod h1:n92xPqgZurVv85uwDLIIT/7omqxsa26+/hUP6FnSWvE=
 golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=
 golang.org/x/sys v0.47.0/go.mod h1:4GL1E5IUh+htKOUEOaiffhrAeqysfVGipDYzABqnCmw=

@@ -5,7 +5,7 @@ name: CodeQL
 # header-only C++ clients need a translation unit rather than an empty autobuild.
 on:
   push:
-    branches: [main]
+    branches: [main, release_candidate]
   pull_request:
   workflow_dispatch:
 
@@ -43,8 +43,8 @@ jobs:
         if: matrix.language == 'c-cpp'
         env:
           MODULE: ${{ github.event.repository.name }}/go
-          # identity's headers every client compiles against; facade's aggregate includes the rest.
-          SIBLINGS: ${{ github.event.repository.name == 'abstraction-facade' && 'abstraction-identity abstraction-job abstraction-logging abstraction-config abstraction-router abstraction-storage abstraction-model abstraction-download' || 'abstraction-identity' }}
+          # identity's IPC and facade's resolution headers every client compiles against, rights for config; facade's aggregate includes the rest.
+          SIBLINGS: ${{ github.event.repository.name == 'abstraction-facade' && 'abstraction-identity abstraction-job abstraction-logging abstraction-config abstraction-router abstraction-storage abstraction-model abstraction-download' || github.event.repository.name == 'abstraction-config' && 'abstraction-identity abstraction-facade abstraction-rights' || 'abstraction-identity abstraction-facade' }}
         run: |
           # Each sibling at the release tag of the version this repository's
           # go.mod requires: the dependency is declared once, in the manifest,
@@ -131,6 +131,20 @@ jobs:
           path: abstraction-identity
           persist-credentials: false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        if: matrix.language == 'c-cpp' && github.event.repository.name != 'abstraction-facade'
+        with:
+          repository: openabstractions/abstraction-facade
+          ref: ${{ steps.siblings.outputs.facade }}
+          path: abstraction-facade
+          persist-credentials: false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-config'
+        with:
+          repository: openabstractions/abstraction-rights
+          ref: ${{ steps.siblings.outputs.rights }}
+          path: abstraction-rights
+          persist-credentials: false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         if: matrix.language == 'c-cpp' && github.event.repository.name == 'abstraction-facade'
         with:
           repository: openabstractions/abstraction-job
@@ -187,7 +201,7 @@ jobs:
       - name: compile Go for analysis
         if: matrix.language == 'go'
         working-directory: ${{ github.event.repository.name }}/go
-        run: go build -mod=readonly ./...
+        run: go mod download all && go build -mod=readonly ./...
       - name: compile native client for analysis
         if: matrix.language == 'c-cpp'
         shell: bash

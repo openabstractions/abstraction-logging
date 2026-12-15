@@ -628,11 +628,24 @@ func (s *FileSink) syncDueLocked(now time.Time) error {
 	if !t.dirty && !t.syncBlocked && t.unfinished.rows == 0 {
 		return nil
 	}
-	if t.unfinished.rows != 0 || t.syncBlocked || t.errorPending && !now.Before(t.lastSync.Add(time.Second)) || !now.Before(t.lastSync.Add(30*time.Second)) {
+	if t.unfinished.rows != 0 || t.syncBlocked || !now.Before(t.syncDueLocked()) {
 		return s.syncLocked(now)
 	}
 	return nil
 }
+
+// syncDueLocked is when written rows that are not yet synced are synced:
+// a second after the last sync when a failure row waits, otherwise
+// dirtySyncEvery after it.
+func (t *tieredStore) syncDueLocked() time.Time {
+	if t.errorPending {
+		return t.lastSync.Add(time.Second)
+	}
+	return t.lastSync.Add(dirtySyncEvery)
+}
+
+// dirtySyncEvery bounds how long written rows wait for their sync.
+const dirtySyncEvery = 30 * time.Second
 
 func (s *FileSink) syncLocked(now time.Time) error {
 	t := s.tiered

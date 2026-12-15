@@ -356,6 +356,10 @@ func (e *tierEngine) admitAt(r Record, em Emitter, at time.Time, milestone bool)
 		return nil
 	}
 	key := collapseKey(r)
+	if id := r.Attrs[attrQuestionID]; id != "" {
+		// Each question is its own record: two popups never merge.
+		key += "\x00question\x00" + id
+	}
 	if milestone {
 		// Consecutive Setup steps are separate records even when their action
 		// words and attribute names are identical.
@@ -894,6 +898,10 @@ func estimateRow(r Record, em Emitter) int64 {
 
 // collapseKey is a record's level, its message with digit runs masked and its
 // attribute keys.
+// attrQuestionID names the question a record is about; records about
+// different questions never collapse into one.
+const attrQuestionID = "question.id"
+
 func collapseKey(r Record) string {
 	keys := make([]string, 0, len(r.Attrs))
 	for k := range r.Attrs {

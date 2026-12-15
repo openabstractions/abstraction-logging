@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
-	"github.com/openabstractions/abstraction-facade/go/client"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 )
@@ -51,7 +50,7 @@ func selfServer(t *testing.T) listen.ServerExpectation {
 
 func TestCheckReportsTheResolutionError(t *testing.T) {
 	endpoint := absentEndpoint(t)
-	handler := NewDefaultHandler(&Options{Program: "check-test", Machine: client.NewVerified(endpoint, selfServer(t))})
+	handler := NewDefaultHandler(&Options{Program: "check-test", Machine: resolution.NewVerified(endpoint, selfServer(t))})
 	err := handler.Check(context.Background())
 	var refused *resolution.Error
 	if !errors.As(err, &refused) || refused.Status != resolution.RuntimeUnavailable || refused.LookedFor != "the explicit endpoint "+endpoint {

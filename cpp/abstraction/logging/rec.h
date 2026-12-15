@@ -840,9 +840,10 @@ struct ApplicationLogPage {
     bool at_end = false;
 };
 
-// A bounded one-program page. An incomplete result means a captured identity's
-// verdict would withhold a selected record in the scanned range. Refusals
-// preserve the supplied cursor, return no records and set at_end false.
+// A bounded one-program page. An incomplete result means the rights outcome for
+// a captured identity would withhold a selected record in the scanned range.
+// Refusals preserve the supplied cursor, return no records and set at_end
+// false.
 struct CompleteLogPage {
     CompleteLogOutcome outcome{};
     std::vector<Record> records;
@@ -850,16 +851,16 @@ struct CompleteLogPage {
     bool at_end = false;
 };
 
-// A bounded page of the runtime's memory rings (ruling A3, 2026-11-22). Records
-// come oldest first in the order the runtime admitted them. missed is true when
-// records of an application the caller may read left memory after the supplied
-// cursor and before they could be read; the page continues from the oldest
-// record still held. Empty advancing non-end pages report finite scan progress.
-// Refusals preserve the supplied cursor, contain no records and set at_end and
-// missed false. Cursors bind caller, selection, captured target, memory
-// instance and position; a runtime restart returns gap, which requires explicit
-// restart. This page stays closed within reader@2; trace queries return their
-// own struct.
+// A bounded page of the runtime's memory rings. Records come oldest first in
+// the order the runtime admitted them. missed is true when records of an
+// application the caller may read left memory after the supplied cursor and
+// before they could be read; the page continues from the oldest record still
+// held. Empty advancing non-end pages report finite scan progress. Refusals
+// preserve the supplied cursor, contain no records and set at_end and missed
+// false. Cursors bind caller, selection, captured target, memory instance and
+// position; a runtime restart returns gap, which requires explicit restart.
+// This page stays closed within reader@2; trace queries return their own
+// struct.
 struct ApplicationMemoryPage {
     HistoryPageOutcome outcome{};
     std::vector<Record> records;
@@ -1048,9 +1049,10 @@ struct ViewPage {
 // <owner>/<name>; question the pending question's id; credential the
 // credential's name; retry_after_ms the earliest useful retry in milliseconds,
 // omitted when zero. Stop asking is denied with ask none. Current carriers
-// include config@2, messages@1, registry@3, endpoint@2 and chat@3, declared in
-// config.thrift, messages.thrift, registration.thrift and inference.thrift.
-// Other services adopt it in their scheduled versions.
+// include config@2, messages@1, registry@3, endpoint@2, chat@3 and models@1,
+// declared in config.thrift, messages.thrift, registration.thrift,
+// inference.thrift and models.thrift. Other services adopt it in their
+// scheduled versions.
 struct EndpointRefusalDetail {
     std::string source;
     EndpointRefusalDecision decision{};

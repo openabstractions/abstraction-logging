@@ -14,7 +14,6 @@ import (
 
 	facade "github.com/openabstractions/abstraction-facade/go-core/go/abstraction/facade"
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
-	facadeclient "github.com/openabstractions/abstraction-facade/go/client"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
@@ -29,9 +28,9 @@ func (c recordChan) Write(r logstore.Record) error { c <- r; return nil }
 
 // explicitHandler is the facade handler bound through the resolver at an
 // explicit endpoint, trusted by server: NewDefaultHandler over
-// client.NewVerified, which never selects or starts the installed runtime.
+// resolution.NewVerified, which never selects or starts the installed runtime.
 func explicitHandler(program, resolver string, server listen.ServerExpectation) *logging.Handler {
-	return logging.NewDefaultHandler(&logging.Options{Program: program, Machine: facadeclient.NewVerified(resolver, server)})
+	return logging.NewDefaultHandler(&logging.Options{Program: program, Machine: resolution.NewVerified(resolver, server)})
 }
 
 // resolveExplicit is explicitHandler resolved now: the handler, or why it

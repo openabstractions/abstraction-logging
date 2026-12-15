@@ -40,10 +40,16 @@ type ApplicationHistoryPolicy struct {
 	// caller this way. It is rechecked after every wait and before records
 	// return.
 	Person func(context.Context, *identity.Peer) error
-	// PersonTargets lists the one-app targets the person's own log viewer
-	// also reads through Read and Observe, under Person's admission and
-	// recheck (LOG-P11). Nil admits nobody this way.
-	PersonTargets func(context.Context) []wire.ApplicationLogResource
+	// RuntimeTargets lists the serving runtime's one-app targets. The
+	// person's own log viewer reads them under Person's admission (LOG-P11),
+	// and a caller Runtime admits reads them on every path. Nil
+	// admits nobody either way.
+	RuntimeTargets func(context.Context) []wire.ApplicationLogResource
+	// Runtime decides history.read on the runtime's records for peer. The
+	// composition names the subject: an admitted kept agent connection reads
+	// as its enrolled agent, and the shared gateway image is refused. Nil
+	// admits nobody this way. It is decided again at every Check.
+	Runtime func(context.Context, *identity.Peer) error
 	// ServingProgram is the runtime's own program. Every process of its
 	// image shares that file identity.
 	ServingProgram string
@@ -121,9 +127,93 @@ func (h *Host) EnableApplicationHistoryPolicy(p ApplicationHistoryPolicy) error 
 	if p.Check == nil || p.Fits == nil {
 		return errors.New("logging service: complete application policy required")
 	}
+	p.Check = runtimeAdmittingCheck(p)
 	h.applicationPolicy = p
 	return nil
 }
+
+// runtimeAdmittingCheck admits a one-app query on a runtime target, and
+// each runtime emitter of any query, for a caller Runtime admits. Every other
+// target and emitter is decided by p.Check. A caller Runtime refuses keeps
+// p.Check's answer, which an application-log rule on the runtime's program
+// still decides.
+func runtimeAdmittingCheck(p ApplicationHistoryPolicy) func(context.Context, *identity.Peer, ApplicationHistoryQuery) ([]bool, error) {
+	check := p.Check
+	if p.Runtime == nil || p.RuntimeTargets == nil {
+		return check
+	}
+	return func(ctx context.Context, peer *identity.Peer, q ApplicationHistoryQuery) ([]bool, error) {
+		if q.AboutCaller {
+			return check(ctx, peer, q)
+		}
+		targets := p.RuntimeTargets(ctx)
+		isRuntime := func(resource wire.ApplicationLogResource) bool {
+			for _, target := range targets {
+				if logstore.SameApplicationResource(target, resource) {
+					return true
+				}
+			}
+			return false
+		}
+		runtimeEmitters := 0
+		for _, emitter := range q.Emitters {
+			if isRuntime(emitter) {
+				runtimeEmitters++
+			}
+		}
+		oneRuntime := q.Selection == wire.ApplicationLogSelectionOneApp && isRuntime(q.Target)
+		if !oneRuntime && runtimeEmitters == 0 {
+			return check(ctx, peer, q)
+		}
+		if err := p.Runtime(ctx, peer); err != nil {
+			if errors.Is(err, ErrHistoryPolicyUnavailable) || errors.Is(err, ErrRuntimeLogBlocked) || errors.Is(err, ErrRuntimeLogRefused) {
+				return nil, err
+			}
+			return check(ctx, peer, q)
+		}
+		allowed := make([]bool, len(q.Emitters))
+		rest := ApplicationHistoryQuery{Selection: q.Selection, Target: q.Target}
+		index := []int{}
+		for i, emitter := range q.Emitters {
+			if oneRuntime || isRuntime(emitter) {
+				allowed[i] = true
+				continue
+			}
+			rest.Emitters = append(rest.Emitters, emitter)
+			index = append(index, i)
+		}
+		if oneRuntime && len(rest.Emitters) == 0 {
+			return allowed, nil
+		}
+		if !oneRuntime && len(rest.Emitters) == 0 && q.Selection == wire.ApplicationLogSelectionOneApp {
+			// A one-app read of another program's target is that target's
+			// rule's decision even when every emitter is the runtime.
+			if _, err := check(ctx, peer, rest); err != nil {
+				return nil, err
+			}
+			return allowed, nil
+		}
+		decided, err := check(ctx, peer, rest)
+		if err != nil {
+			return nil, err
+		}
+		for j, i := range index {
+			allowed[i] = decided[j]
+		}
+		return allowed, nil
+	}
+}
+
+// ErrRuntimeLogBlocked is the person's typed block on reading the runtime's records. It
+// refuses every reader of the runtime's records, the deprecated
+// application-log rule on the runtime's program included.
+var ErrRuntimeLogBlocked = errors.New("logging service: the person blocked reading the runtime's records")
+
+// ErrRuntimeLogRefused is a reader the runtime never admits to its records,
+// such as a box or the shared gateway image. No application-log rule on the
+// runtime's program admits it either.
+var ErrRuntimeLogRefused = errors.New("logging service: this reader may not read the runtime's records")
+
 func (h *Host) ApplicationHistoryAvailable() bool {
 	p, ok := h.out.(applicationHistoryProvider)
 	return ok && p.ApplicationHistoryAvailable() && h.applicationPolicy.Check != nil && h.applicationPolicy.Fits != nil
@@ -581,15 +671,20 @@ func ownProgram(target, caller string) bool {
 // the composition lists, compared as LOG-P11's own-records rule compares. Every other
 // target, and a composition that lists none, admits nobody this way.
 func (r *receiver) personTargetAdmits(ctx context.Context, peer *identity.Peer, state applicationCursor) error {
-	if state.AboutCaller || state.Selection != wire.ApplicationLogSelectionOneApp || r.applicationPolicy.PersonTargets == nil {
+	if state.AboutCaller || state.Selection != wire.ApplicationLogSelectionOneApp || r.applicationPolicy.RuntimeTargets == nil {
 		return errNotPerson
 	}
 	listed := false
-	for _, target := range r.applicationPolicy.PersonTargets(ctx) {
+	for _, target := range r.applicationPolicy.RuntimeTargets(ctx) {
 		listed = listed || logstore.SameApplicationResource(target, state.Target)
 	}
 	if !listed {
 		return errNotPerson
+	}
+	if r.applicationPolicy.Runtime != nil {
+		if err := r.applicationPolicy.Runtime(ctx, peer); errors.Is(err, ErrRuntimeLogBlocked) || errors.Is(err, ErrRuntimeLogRefused) {
+			return err
+		}
 	}
 	return r.memoryPersonAdmits(ctx, peer)
 }
