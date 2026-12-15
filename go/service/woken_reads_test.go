@@ -22,12 +22,14 @@ func processCPU() time.Duration {
 	return time.Duration((s[0].Value.Float64() - s[1].Value.Float64()) * float64(time.Second))
 }
 
-// One app holds 4,096 application history observations, each on its own
+// One app holds 3,072 application history observations, each on its own
 // connection, through generated dispatch. One written record wakes them all;
 // their reads and rechecks run under the host's places, never more at once
 // than it has, and every observation answers.
 func TestWokenReadsRunUnderPlaces(t *testing.T) {
-	const waits = 4096
+	// Three quarters of the app's room of 4,096 waits: a connection on its
+	// way to its wait is charged to the app too.
+	const waits = 3072
 	var most, placeless atomic.Int64
 	var h *Host
 	var woken atomic.Bool
