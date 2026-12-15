@@ -683,7 +683,7 @@ func (b *packageBuild) allowedEmitter(ctx context.Context, emitter logstore.Emit
 	if allowed, ok := b.decided[key]; ok {
 		return allowed
 	}
-	allowed := b.person || b.ownRecords(b.peer, resource.Program, b.caller)
+	allowed := b.person && b.personReadsResource(ctx, b.peer, resource) || b.ownRecords(b.peer, resource.Program, b.caller)
 	if !allowed {
 		query := ApplicationHistoryQuery{Selection: wire.ApplicationLogSelectionAllApps, Emitters: []wire.ApplicationLogResource{resource}}
 		if !b.request.AllPrograms {

@@ -19,6 +19,8 @@ export {
   HistoryReaderClient,
   HistoryReaderService,
   HistoryUsageOutcome,
+  ListRefusal,
+  ListRestart,
   PackageItemState,
   PackageOutcome,
   PackageReadOutcome,

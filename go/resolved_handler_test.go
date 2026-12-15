@@ -14,6 +14,7 @@ import (
 
 	facade "github.com/openabstractions/abstraction-facade/go-core/go/abstraction/facade"
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
+	"github.com/openabstractions/abstraction-facade/go-core/resolverhost"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
@@ -72,14 +73,14 @@ func startLogService(t *testing.T, name string) (string, recordChan) {
 func startResolver(t *testing.T, name, logEndpoint string, ready bool) string {
 	t.Helper()
 	endpoint := listen.Endpoint(fmt.Sprintf("%s-%d", name, os.Getpid()))
-	catalog, err := resolution.New([]resolution.Candidate{{Ready: ready, Reference: facade.ServiceReference{
+	catalog, err := resolverhost.New([]resolverhost.Candidate{{Ready: ready, Reference: facade.ServiceReference{
 		Provider: "logging-test", Capability: "abstraction.logging", Contract: "abstraction.logging/sink@1",
 		Scope: facade.ScopeLocal, Transport: resolution.LocalTransport, Endpoint: logEndpoint, Guarantees: []string{},
 	}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := resolution.Listen(endpoint, catalog, func(*identity.Peer, facade.ServiceReference) bool { return true })
+	host, err := resolverhost.Listen(endpoint, catalog, func(*identity.Peer, facade.ServiceReference) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

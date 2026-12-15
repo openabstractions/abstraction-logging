@@ -9325,17 +9325,65 @@ fn service_encode<T>(value: &T, check: fn(&T) -> ::std::result::Result<(), Refus
     Ok(data)
 }
 
-fn service_exchange_timed<T: FrameTransport>(transport: &T, mut request: OAServiceFrame) -> ::std::result::Result<::std::vec::Vec<u8>, CallError<T::Error>> {
+/// How a generated list helper stops or starts again.
+#[derive(Debug)]
+pub enum ListError<E, P> {
+    /// A gap after items were given: the next step reads the list again from
+    /// its first item. Drop what this reading gave.
+    Restarted,
+    /// A page answered this outcome, which is neither the list's page word nor
+    /// gap, or "stalled": a page whose next cursor is the one just asked for,
+    /// or a gap directly after a restart. The list ends; the page is the
+    /// refusing record.
+    Refused(&'static str, Box<P>),
+    /// The call failed. The list ends.
+    Call(E),
+}
+
+/// identity's ipc_client_max_frame: no client binding sends a larger request in
+/// one frame, and a request in parts never carries timeout_ms.
+const SERVICE_CLIENT_MAX_FRAME: usize = 2097152;
+
+fn service_exchange_timed<T: FrameTransport>(transport: &T, request: OAServiceFrame) -> ::std::result::Result<::std::vec::Vec<u8>, CallError<T::Error>> {
+    // One encoded request is the frame that is sent; its arguments go once it is.
+    let frame = service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame).map_err(CallError::Refusal)?;
+    drop(request);
+    // The closed, depth-zero envelope writes timeout_ms last, in place of the
+    // closing LF and }. A small request shows those bytes up to the value.
+    let probe = |timeout_ms: ::std::option::Option<i64>| {
+        let request = OAServiceFrame { version: 1, service: "a.b/c@1".into(), method: "M".into(), arguments: b"{}".to_vec(), timeout_ms };
+        service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame)
+    };
+    let plain = probe(None).map_err(CallError::Refusal)?;
+    let timed = probe(Some(0)).map_err(CallError::Refusal)?;
+    let malformed = || CallError::Refusal(Refusal { word: "malformed", offset: frame.len() });
+    let cut = plain.len().checked_sub(2).ok_or_else(malformed)?;
+    if !plain.ends_with(b"\n}") || !frame.ends_with(b"\n}") || !timed.starts_with(&plain[..cut]) || !timed.ends_with(b"\"timeout_ms\": 0\n}") {
+        return Err(malformed());
+    }
+    let (insert, tail) = (&timed[cut..timed.len() - 3], &timed[timed.len() - 2..]);
+    // A transport that reads timeout_ms gets the timed form only for a request
+    // that fits one frame.
+    if frame.len() + insert.len() + 10 > SERVICE_CLIENT_MAX_FRAME {
+        return transport.exchange_frame(&frame).map_err(CallError::Transport);
+    }
+    let mut head = ::std::vec::Vec::with_capacity(frame.len() - 2 + insert.len());
+    head.extend_from_slice(&frame[..frame.len() - 2]);
+    head.extend_from_slice(insert);
+    transport.exchange_frame_timed(&frame, &head, tail).map_err(CallError::Transport)
+}
+
+// A call whose receiver may hold the reply for wait_ms, the wait it declares:
+// a transport with a per-call time limit widens it by wait_ms.
+fn service_exchange_waiting<T: FrameTransport>(transport: &T, mut request: OAServiceFrame, wait_ms: u64) -> ::std::result::Result<::std::vec::Vec<u8>, CallError<T::Error>> {
     let frame = service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame).map_err(CallError::Refusal)?;
     request.timeout_ms = Some(0);
     let timed = service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame).map_err(CallError::Refusal)?;
-    // The closed, depth-zero envelope writes timeout_ms last. Anchor the
-    // split after the arguments, which can contain opaque JSON.
     let prefix = timed.strip_suffix(b"\"timeout_ms\": 0\n}").ok_or_else(|| {
         CallError::Refusal(Refusal { word: "malformed", offset: timed.len() })
     })?;
     let value = prefix.len() + b"\"timeout_ms\": ".len();
-    transport.exchange_frame_timed(&frame, &timed[..value], &timed[value + 1..]).map_err(CallError::Transport)
+    transport.exchange_frame_waiting(&frame, &timed[..value], &timed[value + 1..], wait_ms).map_err(CallError::Transport)
 }
 
 /// [Sink](https://openabstractions.github.io/reference.html#concept-log.sink).
@@ -9609,7 +9657,7 @@ impl<T: FrameTransport> HistoryObserver for HistoryObserverClient<T> {
         let args = OAHistoryObserverObserveArguments { cursor, max_records, max_bytes, wait_ms };
         let arguments = service_encode(&args, service_check_oa_history_observer_observe_arguments, enc_oa_history_observer_observe_arguments, decode_oa_history_observer_observe_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.logging/observer@1".into(), method: "Observe".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -9766,7 +9814,7 @@ impl<T: FrameTransport> ApplicationHistoryReader for ApplicationHistoryReaderCli
         let args = OAApplicationHistoryReaderObserveAboutCallerArguments { since, cursor, max_records, max_bytes, wait_ms };
         let arguments = service_encode(&args, service_check_oa_application_history_reader_observe_about_caller_arguments, enc_oa_application_history_reader_observe_about_caller_arguments, decode_oa_application_history_reader_observe_about_caller_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.logging/reader@2".into(), method: "ObserveAboutCaller".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -9789,7 +9837,7 @@ impl<T: FrameTransport> ApplicationHistoryReader for ApplicationHistoryReaderCli
         let args = OAApplicationHistoryReaderReadMemoryArguments { target, cursor, max_records, max_bytes, memory_only, wait_ms };
         let arguments = service_encode(&args, service_check_oa_application_history_reader_read_memory_arguments, enc_oa_application_history_reader_read_memory_arguments, decode_oa_application_history_reader_read_memory_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.logging/reader@2".into(), method: "ReadMemory".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -9810,14 +9858,48 @@ impl<T: FrameTransport> ApplicationHistoryReader for ApplicationHistoryReaderCli
 }
 
 impl<T: FrameTransport> ApplicationHistoryReaderClient<T> {
-    pub fn observe_about_caller_pages(&self, since: ::std::string::String, cursor: ::std::string::String, max_records: i64, max_bytes: i64, wait_ms: i64) -> impl ::std::iter::Iterator<Item=::std::result::Result<ApplicationLogPage,CallError<T::Error>>> + '_ {
-        let mut cursor=cursor; let mut _observe_invalid=!(0..=30000).contains(&wait_ms); let mut _observe_closed=false;
-        ::std::iter::from_fn(move || {
-            if _observe_closed {return None;}
-            if _observe_invalid {_observe_invalid=false;_observe_closed=true;return Some(Err(CallError::Dispatch("invalid_request")));}
-            let _observe_result=self.observe_about_caller(since.clone(),cursor.clone(),max_records,max_bytes,wait_ms);
-            if let Ok(ref _observe_page)=_observe_result {cursor=_observe_page.next.clone();}
-            Some(_observe_result)
+    /// observe_about_caller_pages gives every answer of ObserveAboutCaller that is page, and asks again from its
+    /// cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+    /// answers since the last fresh snapshot it reports ListRestart first: drop them.
+    /// A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+    /// Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+    /// and the next step asks again from the last answer's cursor; no call is retried
+    /// inside a step. The client's deadline and cancel apply; the helper adds no time
+    /// and no limit.
+    pub fn observe_about_caller_pages(&self, since: ::std::string::String, cursor: ::std::string::String, max_records: i64, max_bytes: i64, wait_ms: i64) -> impl ::std::iter::Iterator<Item=::std::result::Result<ApplicationLogPage,ListError<CallError<T::Error>,ApplicationLogPage>>> + '_ {
+        let mut cursor=cursor; let mut _observe_invalid=!(0..=30000).contains(&wait_ms);
+        let (mut _observe_done, mut _observe_held, mut _observe_restarted) = (false, false, false);
+        ::std::iter::from_fn(move || loop {
+            if _observe_done {return None;}
+            if _observe_invalid {_observe_invalid=false;_observe_done=true;return Some(Err(ListError::Call(CallError::Dispatch("invalid_request"))));}
+            let _observe_page = match self.observe_about_caller(since.clone(),cursor.clone(),max_records,max_bytes,wait_ms) {
+                Ok(_observe_page) => _observe_page,
+                Err(e) => return Some(Err(ListError::Call(e))),
+            };
+            match _observe_page.outcome.as_str() {
+                "page" => _observe_restarted = false,
+                "gap" => {
+                    if _observe_restarted {
+                        _observe_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_observe_page))));
+                    }
+                    _observe_restarted = true;
+                    cursor.clear();
+                    if _observe_held {
+                        _observe_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _observe_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_observe_page))));
+                }
+            }
+            _observe_held = true;
+            let _ = (_observe_held, _observe_restarted);
+            cursor = _observe_page.next.clone();
+            return Some(Ok(_observe_page));
         })
     }
 }
@@ -9852,7 +9934,7 @@ impl<T: FrameTransport> ApplicationHistoryObserver for ApplicationHistoryObserve
         let args = OAApplicationHistoryObserverObserveArguments { target, cursor, max_records, max_bytes, wait_ms };
         let arguments = service_encode(&args, service_check_oa_application_history_observer_observe_arguments, enc_oa_application_history_observer_observe_arguments, decode_oa_application_history_observer_observe_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.logging/observer@2".into(), method: "Observe".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -10003,7 +10085,7 @@ impl<T: FrameTransport> SourceReader for SourceReaderClient<T> {
         let args = OASourceReaderFollowSourceArguments { cursor, wait_ms };
         let arguments = service_encode(&args, service_check_oa_source_reader_follow_source_arguments, enc_oa_source_reader_follow_source_arguments, decode_oa_source_reader_follow_source_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.logging/source-reader@1".into(), method: "FollowSource".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -10024,14 +10106,48 @@ impl<T: FrameTransport> SourceReader for SourceReaderClient<T> {
 }
 
 impl<T: FrameTransport> SourceReaderClient<T> {
-    pub fn follow_source_pages(&self, cursor: ::std::string::String, wait_ms: i64) -> impl ::std::iter::Iterator<Item=::std::result::Result<SourcePage,CallError<T::Error>>> + '_ {
-        let mut cursor=cursor; let mut _observe_invalid=!(0..=30000).contains(&wait_ms); let mut _observe_closed=false;
-        ::std::iter::from_fn(move || {
-            if _observe_closed {return None;}
-            if _observe_invalid {_observe_invalid=false;_observe_closed=true;return Some(Err(CallError::Dispatch("invalid_request")));}
-            let _observe_result=self.follow_source(cursor.clone(),wait_ms);
-            if let Ok(ref _observe_page)=_observe_result {cursor=_observe_page.next.clone();}
-            Some(_observe_result)
+    /// follow_source_pages gives every answer of FollowSource that is page, and asks again from its
+    /// cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+    /// answers since the last fresh snapshot it reports ListRestart first: drop them.
+    /// A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+    /// Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+    /// and the next step asks again from the last answer's cursor; no call is retried
+    /// inside a step. The client's deadline and cancel apply; the helper adds no time
+    /// and no limit.
+    pub fn follow_source_pages(&self, cursor: ::std::string::String, wait_ms: i64) -> impl ::std::iter::Iterator<Item=::std::result::Result<SourcePage,ListError<CallError<T::Error>,SourcePage>>> + '_ {
+        let mut cursor=cursor; let mut _observe_invalid=!(0..=30000).contains(&wait_ms);
+        let (mut _observe_done, mut _observe_held, mut _observe_restarted) = (false, false, false);
+        ::std::iter::from_fn(move || loop {
+            if _observe_done {return None;}
+            if _observe_invalid {_observe_invalid=false;_observe_done=true;return Some(Err(ListError::Call(CallError::Dispatch("invalid_request"))));}
+            let _observe_page = match self.follow_source(cursor.clone(),wait_ms) {
+                Ok(_observe_page) => _observe_page,
+                Err(e) => return Some(Err(ListError::Call(e))),
+            };
+            match _observe_page.outcome.as_str() {
+                "page" => _observe_restarted = false,
+                "gap" => {
+                    if _observe_restarted {
+                        _observe_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_observe_page))));
+                    }
+                    _observe_restarted = true;
+                    cursor.clear();
+                    if _observe_held {
+                        _observe_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _observe_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_observe_page))));
+                }
+            }
+            _observe_held = true;
+            let _ = (_observe_held, _observe_restarted);
+            cursor = _observe_page.next.clone();
+            return Some(Ok(_observe_page));
         })
     }
 }
@@ -10095,7 +10211,7 @@ impl<T: FrameTransport> Packager for PackagerClient<T> {
         let args = OAPackagerReadArguments { id, offset, wait_ms };
         let arguments = service_encode(&args, service_check_oa_packager_read_arguments, enc_oa_packager_read_arguments, decode_oa_packager_read_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.logging/package@1".into(), method: "Read".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -10175,7 +10291,7 @@ impl<T: FrameTransport> ViewReader for ViewReaderClient<T> {
         let args = OAViewReaderObserveArguments { selection, cursor, max_rows, wait_ms };
         let arguments = service_encode(&args, service_check_oa_view_reader_observe_arguments, enc_oa_view_reader_observe_arguments, decode_oa_view_reader_observe_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.logging/view@1".into(), method: "Observe".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));

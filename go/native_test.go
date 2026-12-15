@@ -13,6 +13,7 @@ import (
 
 	facade "github.com/openabstractions/abstraction-facade/go-core/go/abstraction/facade"
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
+	"github.com/openabstractions/abstraction-facade/go-core/resolverhost"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
@@ -68,13 +69,13 @@ func TestDefaultWithNativeWritesLocallyWithoutOA(t *testing.T) {
 
 // startCatalogResolver serves a resolver over candidates at endpoint. With
 // no candidates its answer is unavailable.
-func startCatalogResolver(t *testing.T, endpoint string, candidates []resolution.Candidate) func() {
+func startCatalogResolver(t *testing.T, endpoint string, candidates []resolverhost.Candidate) func() {
 	t.Helper()
-	catalog, err := resolution.New(candidates)
+	catalog, err := resolverhost.New(candidates)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := resolution.Listen(endpoint, catalog, func(*identity.Peer, facade.ServiceReference) bool { return true })
+	host, err := resolverhost.Listen(endpoint, catalog, func(*identity.Peer, facade.ServiceReference) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestNativeFallbackHandsOverWhenTheServiceIsOffered(t *testing.T) {
 	}
 
 	stop()
-	startCatalogResolver(t, resolver, []resolution.Candidate{{Ready: true, Reference: facade.ServiceReference{
+	startCatalogResolver(t, resolver, []resolverhost.Candidate{{Ready: true, Reference: facade.ServiceReference{
 		Provider: "logging-test", Capability: "abstraction.logging", Contract: "abstraction.logging/sink@1",
 		Scope: facade.ScopeLocal, Transport: resolution.LocalTransport, Endpoint: logEndpoint, Guarantees: []string{},
 	}}})

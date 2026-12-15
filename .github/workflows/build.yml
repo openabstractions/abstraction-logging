@@ -128,6 +128,18 @@ jobs:
             echo 'No tests exist in this module; this result proves compilation only.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Hosted Windows runners run jobs elevated, and these tests skip there.
+      # They run again as a standard local user and fail on any skip.
+      - name: elevation-sensitive tests as a standard user
+        if: runner.os == 'Windows' && (github.event.repository.name == 'abstraction-provider-kit' || github.event.repository.name == 'abstraction-facade')
+        working-directory: ${{ steps.module.outputs.dir }}
+        run: |
+          case "${{ github.event.repository.name }}" in
+            abstraction-provider-kit) pkg=./box; run='^(TestABoxMadeJunctionDoesNotPinItsGrants|TestABoxMadeReparsePointDoesNotPinItsGrants|TestAPnpmWorkspaceBoxes|TestARequestedFolderInTheProfileDataIsRefused|TestARequestedFolderMayNotChangeWhatTheBoxRunsFrom|TestBoxPeerIsTheBoxOnlyInsideTheLaunchJob|TestBoxRecoversStoppedSession|TestBoxRefusesFolders|TestBoxRuntime|TestCheckGrantJudgesAFolderWithNoEffect|TestLowIntegrityKeepsOnlyARecordedBoxsIdentity|TestRemoveBox|TestRemoveFolderDistinguishesStopFromHandleCleanup|TestRemoveFolderWhileRunning|TestWideningsAreDeclaredWithAReason|TestWideningsReachOnlyTheDeclaringBox)$' ;;
+            abstraction-facade) pkg=./programfiles; run='^(TestInstallFromArchiveDerivesTheManifest|TestInstallFromArchiveSkipsExcludedFolders|TestInstallFromTarballWritesOnlyThePinnedFiles)$' ;;
+          esac
+          python3 "$GITHUB_WORKSPACE/tools/ci_standard_user.py" --module . --package "$pkg" --run "$run" --deadline 1200
+
   small-modules:
     # Every published module gets a public run: the nested modules of the
     # repositories sharing this workflow, each with its own sibling workspace.

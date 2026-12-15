@@ -83,19 +83,19 @@ func (h *Handler) Counts() AsyncCounts {
 // Close drains the queue of a handler bound through the facade, or of a handler
 // over an AsyncSink, until ctx is done, or for DefaultCloseTimeout when ctx has
 // no deadline; see AsyncSink.Close. A facade handler
-// that never bound tries to bind once more within ctx; when that fails it stops
-// at once and returns the resolution error, with every queued record counted
-// Failed [LOG-S11]. Handle stays fail-open under
-// slog; Close is where the program sees the error. Other handlers have nothing
-// to drain.
+// that never bound tries to bind once more within ctx, or without a deadline
+// until the runtime answers; when that fails it stops at once and returns the
+// resolution error, with every queued record counted Failed [LOG-S11]. Handle
+// stays fail-open under slog; Close is where the program sees the error. Other
+// handlers have nothing to drain.
 func (h *Handler) Close(ctx context.Context) (AsyncCounts, error) {
+	if adopted, ok := h.sink.(*adoptedSink); ok {
+		return adopted.close(ctx)
+	}
 	if _, ok := ctx.Deadline(); !ok {
 		bounded, cancel := context.WithTimeout(ctx, DefaultCloseTimeout)
 		defer cancel()
 		ctx = bounded
-	}
-	if adopted, ok := h.sink.(*adoptedSink); ok {
-		return adopted.close(ctx)
 	}
 	if queue := h.queue(); queue != nil {
 		return queue.Close(ctx)

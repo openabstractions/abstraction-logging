@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -110,10 +111,10 @@ func (a *applicationReceiver) ReadMemory(target wire.ApplicationLogTarget, curso
 		case memoryBySelf:
 			return nil
 		case memoryByPerson:
-			return a.memoryPersonAdmits(policyContext, peer)
+			return a.memoryPersonReads(policyContext, peer, state)
 		}
 		if _, err := a.applicationPolicy.Check(policyContext, peer, query); err != nil {
-			if a.memoryPersonAdmits(policyContext, peer) == nil {
+			if a.memoryPersonReads(policyContext, peer, state) == nil {
 				admission = memoryByPerson
 				return nil
 			}
@@ -156,7 +157,7 @@ func (a *applicationReceiver) ReadMemory(target wire.ApplicationLogTarget, curso
 				return nil
 			}
 			if admission == memoryByPerson {
-				if err := a.memoryPersonAdmits(policyContext, peer); err != nil {
+				if err := a.memoryPersonReads(policyContext, peer, state); err != nil {
 					return policyRefusal{err}
 				}
 				return nil
@@ -240,7 +241,7 @@ func (a *applicationReceiver) ReadMemory(target wire.ApplicationLogTarget, curso
 			err = ErrHistoryPolicyUnavailable
 		}
 	case memoryByPerson:
-		err = a.memoryPersonAdmits(policyContext, peer)
+		err = a.memoryPersonReads(policyContext, peer, state)
 	}
 	if err != nil {
 		return refuse(appPolicyOutcome(err))
@@ -267,8 +268,26 @@ func (a *applicationReceiver) ReadMemory(target wire.ApplicationLogTarget, curso
 	budget := min(maxBytes, maxMemoryPageBytes-memoryFrameSlack-2*int64(len(probe)))
 	used := int64(0)
 	private := a.privateReader(policyContext, peer, caller)
+	personDecided := map[string]bool{}
+	personReads := func(em logstore.Emitter) bool {
+		resource := em.Resource()
+		key := string(logstore.EncodeApplicationResource(resource))
+		reads, ok := personDecided[key]
+		if !ok {
+			reads = a.personReadsResource(policyContext, peer, resource)
+			personDecided[key] = reads
+		}
+		return reads
+	}
 	for i, record := range page.Records {
 		if admission == memoryByRights && !allowed[candidate[i]] {
+			continue
+		}
+		if admission == memoryByPerson && !personReads(record.Emitter) {
+			if !state.RuntimeLeftOut {
+				state.RuntimeLeftOut = true
+				slog.Warn("logging service: a memory follow of the person's viewer leaves the runtime's records out: the runtime-log decision refuses or cannot be made")
+			}
 			continue
 		}
 		record.Record = private.record(record.Record, record.Emitter.Program)
@@ -289,6 +308,17 @@ func (a *applicationReceiver) ReadMemory(target wire.ApplicationLogTarget, curso
 		return refuse(wire.HistoryPageOutcomeUnavailable)
 	}
 	return out, nil
+}
+
+// memoryPersonReads admits the person's own viewer to a memory read; the
+// runtime's own records also need the runtime-log decision.
+func (r *receiver) memoryPersonReads(ctx context.Context, peer *identity.Peer, state applicationCursor) error {
+	if r.runtimeTarget(ctx, state) {
+		if err := r.runtimeLogDecision(ctx, peer); err != nil {
+			return err
+		}
+	}
+	return r.memoryPersonAdmits(ctx, peer)
 }
 
 // memoryPersonAdmits applies the composition's decision for the person's own

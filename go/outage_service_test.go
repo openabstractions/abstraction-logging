@@ -11,6 +11,7 @@ import (
 
 	facade "github.com/openabstractions/abstraction-facade/go-core/go/abstraction/facade"
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
+	"github.com/openabstractions/abstraction-facade/go-core/resolverhost"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
@@ -41,14 +42,14 @@ func (r *fakeRuntime) start() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	catalog, err := resolution.New([]resolution.Candidate{{Ready: true, Reference: facade.ServiceReference{
+	catalog, err := resolverhost.New([]resolverhost.Candidate{{Ready: true, Reference: facade.ServiceReference{
 		Provider: "logging-outage-test", Capability: "abstraction.logging", Contract: "abstraction.logging/sink@1",
 		Scope: facade.ScopeLocal, Transport: resolution.LocalTransport, Endpoint: r.logService, Guarantees: []string{},
 	}}})
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	resolverHost, err := resolution.Listen(r.resolver, catalog, func(*identity.Peer, facade.ServiceReference) bool { return true })
+	resolverHost, err := resolverhost.Listen(r.resolver, catalog, func(*identity.Peer, facade.ServiceReference) bool { return true })
 	if err != nil {
 		r.t.Fatal(err)
 	}

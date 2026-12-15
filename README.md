@@ -27,11 +27,15 @@ records, or every application's, under rights' typed application-log target
 
 One statement after the import sends the program's records to OA and reports
 its crash with the stack (CONTRACT.md LOG-S17, LOG-S18). The code comes from
-[logging.thrift](logging.thrift) through the generator. With no runtime, the
-statement gives the facade's resolution error (LOG-S11).
+[logging.thrift](logging.thrift) through the generator. The statement never
+waits and never fails for an absent runtime. Each language's check call
+waits for the binding within your deadline and gives the facade's
+resolution error, and closing reports the records that were not delivered
+(LOG-S11).
 
 ### Go
 
+<!-- run: logging -->
 <!-- adoption: go -->
 ```go
 package main
@@ -50,6 +54,7 @@ func main() {
 
 ### Python
 
+<!-- run: logging -->
 <!-- adoption: python -->
 ```python
 import logging
@@ -61,6 +66,7 @@ logging.getLogger("my-app").info("worker started", extra={"component": "indexer"
 
 ### JavaScript
 
+<!-- run: logging -->
 <!-- adoption: javascript -->
 ```js
 import { start } from '@openabstractions/facade/logging';
@@ -72,6 +78,7 @@ await log.close(5000);
 
 ### Rust
 
+<!-- run: logging -->
 <!-- adoption: rust -->
 ```rust
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -83,6 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### C++
 
+<!-- run: logging -->
 <!-- adoption: cpp -->
 ```cpp
 #include <abstraction/facade/logging_start.hpp>
@@ -123,6 +131,13 @@ a native logger beside the facade (CONTRACT.md LOG-S15). Go passes any
 `slog.Handler`, and Python any `logging.Handler`:
 
 ```go
+import (
+	"log/slog"
+	"os"
+
+	logging "github.com/openabstractions/abstraction-logging/go"
+)
+
 h := logging.DefaultWithNative("my-app", slog.NewTextHandler(os.Stderr, nil))
 ```
 

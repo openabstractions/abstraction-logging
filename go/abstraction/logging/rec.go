@@ -13748,6 +13748,41 @@ func (c contextTransport) WriteFrame(frame []byte) error {
 	return t.WriteFrame(frame)
 }
 
+// withCallWait is t with its own time limit widened by wait, the time the
+// receiver may hold this call's reply: a transport offering WithCallWait, as
+// listen.FrameClient does, gains the wait; any other is unchanged, and the
+// caller's context deadline stays the whole budget.
+func withCallWait(t interface{}, wait time.Duration) interface{} {
+	if w, ok := t.(interface{ WithCallWait(time.Duration) any }); ok && wait > 0 {
+		return w.WithCallWait(wait)
+	}
+	return t
+}
+func (c contextTransport) WithCallWait(wait time.Duration) any {
+	return contextTransport{transport: withCallWait(c.transport, wait), ctx: c.ctx}
+}
+
+// ListRestart is a list helper's report of a gap after it gave items: the next
+// step reads the list again from its first item. Drop what this reading gave.
+type ListRestart struct{ Service, Method string }
+
+func (e *ListRestart) Error() string {
+	return e.Service + " " + e.Method + ": the list restarts after a gap"
+}
+
+// ListRefusal ends a list helper when a page answers Outcome, which is neither
+// the list's page word nor gap, or "stalled": a page whose next cursor is the
+// one just asked for, or a gap directly after a restart. Page is that page
+// record.
+type ListRefusal struct {
+	Service, Method, Outcome string
+	Page                     interface{}
+}
+
+func (e *ListRefusal) Error() string {
+	return e.Service + " " + e.Method + ": list refused: " + e.Outcome
+}
+
 type Sink interface {
 	Write(record Record) error
 }
@@ -14493,7 +14528,7 @@ func (c *HistoryObserverClient) Observe(cursor string, maxRecords, maxBytes, wai
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}
@@ -14862,7 +14897,7 @@ func (c *ApplicationHistoryReaderClient) ObserveAboutCaller(since, cursor string
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}
@@ -14888,8 +14923,14 @@ func (c *ApplicationHistoryReaderClient) ObserveAboutCaller(since, cursor string
 	return
 }
 
-// ObserveAboutCallerPages yields one bounded observation per request. A later range resumes
-// at the last successful cursor after an error; no call is retried inside a request.
+// ObserveAboutCallerPages gives every answer of ObserveAboutCaller that is page, and asks again from its
+// cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+// answers since the last fresh snapshot it reports ListRestart first: drop them.
+// A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+// Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+// and the next step asks again from the last answer's cursor; no call is retried
+// inside a step. The client's deadline and cancel apply; the helper adds no time
+// and no limit.
 func (c *ApplicationHistoryReaderClient) ObserveAboutCallerPages(since, cursor string, maxRecords, maxBytes, waitMs int64) func(func(ApplicationLogPage, error) bool) {
 	return func(_observeYield func(ApplicationLogPage, error) bool) {
 		if waitMs < 0 || waitMs > 30000 {
@@ -14897,12 +14938,38 @@ func (c *ApplicationHistoryReaderClient) ObserveAboutCallerPages(since, cursor s
 			_observeYield(_observePage, &ServiceError{Code: "invalid_request", Message: "observe wait_ms is 0..30000"})
 			return
 		}
+		var _observeZero ApplicationLogPage
+		_observeHeld, _observeRestarted := false, false
+		_, _ = _observeHeld, _observeRestarted
 		for {
 			_observePage, _observeErr := c.ObserveAboutCaller(since, cursor, maxRecords, maxBytes, waitMs)
-			if _observeErr == nil {
-				cursor = _observePage.Next
+			if _observeErr != nil {
+				_observeYield(_observePage, _observeErr)
+				return
 			}
-			if !_observeYield(_observePage, _observeErr) || _observeErr != nil {
+			switch _observePage.Outcome.String() {
+			case "page":
+				_observeRestarted = false
+			case "gap":
+				if _observeRestarted {
+					_observeYield(_observeZero, &ListRefusal{Service: "abstraction.logging/reader@2", Method: "ObserveAboutCaller", Outcome: "stalled", Page: _observePage})
+					return
+				}
+				_observeRestarted, cursor = true, ""
+				if _observeHeld {
+					_observeHeld = false
+					if !_observeYield(_observeZero, &ListRestart{Service: "abstraction.logging/reader@2", Method: "ObserveAboutCaller"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_observeYield(_observeZero, &ListRefusal{Service: "abstraction.logging/reader@2", Method: "ObserveAboutCaller", Outcome: _observePage.Outcome.String(), Page: _observePage})
+				return
+			}
+			_observeHeld = true
+			cursor = _observePage.Next
+			if !_observeYield(_observePage, nil) {
 				return
 			}
 		}
@@ -14925,7 +14992,7 @@ func (c *ApplicationHistoryReaderClient) ReadMemory(target ApplicationLogTarget,
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}
@@ -15374,7 +15441,7 @@ func (c *ApplicationHistoryObserverClient) Observe(target ApplicationLogTarget, 
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}
@@ -15740,7 +15807,7 @@ func (c *SourceReaderClient) FollowSource(cursor string, waitMs int64) (result S
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}
@@ -15766,8 +15833,14 @@ func (c *SourceReaderClient) FollowSource(cursor string, waitMs int64) (result S
 	return
 }
 
-// FollowSourcePages yields one bounded observation per request. A later range resumes
-// at the last successful cursor after an error; no call is retried inside a request.
+// FollowSourcePages gives every answer of FollowSource that is page, and asks again from its
+// cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+// answers since the last fresh snapshot it reports ListRestart first: drop them.
+// A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+// Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+// and the next step asks again from the last answer's cursor; no call is retried
+// inside a step. The client's deadline and cancel apply; the helper adds no time
+// and no limit.
 func (c *SourceReaderClient) FollowSourcePages(cursor string, waitMs int64) func(func(SourcePage, error) bool) {
 	return func(_observeYield func(SourcePage, error) bool) {
 		if waitMs < 0 || waitMs > 30000 {
@@ -15775,12 +15848,38 @@ func (c *SourceReaderClient) FollowSourcePages(cursor string, waitMs int64) func
 			_observeYield(_observePage, &ServiceError{Code: "invalid_request", Message: "observe wait_ms is 0..30000"})
 			return
 		}
+		var _observeZero SourcePage
+		_observeHeld, _observeRestarted := false, false
+		_, _ = _observeHeld, _observeRestarted
 		for {
 			_observePage, _observeErr := c.FollowSource(cursor, waitMs)
-			if _observeErr == nil {
-				cursor = _observePage.Next
+			if _observeErr != nil {
+				_observeYield(_observePage, _observeErr)
+				return
 			}
-			if !_observeYield(_observePage, _observeErr) || _observeErr != nil {
+			switch _observePage.Outcome.String() {
+			case "page":
+				_observeRestarted = false
+			case "gap":
+				if _observeRestarted {
+					_observeYield(_observeZero, &ListRefusal{Service: "abstraction.logging/source-reader@1", Method: "FollowSource", Outcome: "stalled", Page: _observePage})
+					return
+				}
+				_observeRestarted, cursor = true, ""
+				if _observeHeld {
+					_observeHeld = false
+					if !_observeYield(_observeZero, &ListRestart{Service: "abstraction.logging/source-reader@1", Method: "FollowSource"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_observeYield(_observeZero, &ListRefusal{Service: "abstraction.logging/source-reader@1", Method: "FollowSource", Outcome: _observePage.Outcome.String(), Page: _observePage})
+				return
+			}
+			_observeHeld = true
+			cursor = _observePage.Next
+			if !_observeYield(_observePage, nil) {
 				return
 			}
 		}
@@ -16185,7 +16284,7 @@ func (c *PackagerClient) Read(id string, offset, waitMs int64) (result PackageCh
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}
@@ -16509,7 +16608,7 @@ func (c *ViewReaderClient) Observe(selection ViewSelection, cursor string, maxRo
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}

@@ -1,4 +1,4 @@
-#include "abstraction/logging/client.hpp"
+#include <abstraction/ipc/frame.hpp>
 #include "abstraction/logging/rec.h"
 #include <type_traits>
 #include <utility>
@@ -33,7 +33,7 @@ int main() {
     legacy.outcome = PageOutcome::InvalidRequest;
     legacy.next = "supplied";
     require(encode_page(legacy) == "{\n  \"outcome\": \"invalid_request\",\n  \"records\": [],\n  \"next\": \"supplied\",\n  \"at_end\": false\n}\n");
-    static_assert(std::is_same_v<decltype(std::declval<const History&>().usage()), HistoryUsageResult>);
+    static_assert(std::is_same_v<decltype(std::declval<HistoryReaderClient<abstraction::ipc::FrameTransport>&>().usage()), HistoryUsageResult>);
     HistoryUsageResult usage;
     usage.outcome = HistoryUsageOutcome::Available;
     usage.usage = HistoryUsage{42, "2026-09-13T00:00:00Z", 1024, std::nullopt};

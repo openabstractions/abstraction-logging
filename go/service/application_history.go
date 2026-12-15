@@ -109,6 +109,9 @@ type applicationCursor struct {
 	AboutCaller                             bool   `json:",omitempty"`
 	Since                                   string `json:",omitempty"`
 	Complete                                bool   `json:",omitempty"`
+	// RuntimeLeftOut is set once a person's memory follow has left the
+	// runtime's records out and said so.
+	RuntimeLeftOut bool `json:",omitempty"`
 }
 
 const maxApplicationCursor = 128 << 10
@@ -172,7 +175,7 @@ func runtimeAdmittingCheck(p ApplicationHistoryPolicy) func(context.Context, *id
 			return check(ctx, peer, q)
 		}
 		if err := p.Runtime(ctx, peer); err != nil {
-			if errors.Is(err, ErrHistoryPolicyUnavailable) || errors.Is(err, ErrRuntimeLogBlocked) || errors.Is(err, ErrRuntimeLogRefused) {
+			if runtimeLogRefuses(err) {
 				return nil, err
 			}
 			return check(ctx, peer, q)
@@ -219,6 +222,13 @@ var ErrRuntimeLogBlocked = errors.New("logging service: the person blocked readi
 // such as a box or the shared gateway image. No application-log rule on the
 // runtime's program admits it either.
 var ErrRuntimeLogRefused = errors.New("logging service: this reader may not read the runtime's records")
+
+// runtimeLogRefuses reports whether a runtime-log decision refuses the
+// reader: a block, a reader the runtime never admits, or a decision that
+// cannot be made.
+func runtimeLogRefuses(err error) bool {
+	return errors.Is(err, ErrHistoryPolicyUnavailable) || errors.Is(err, ErrRuntimeLogBlocked) || errors.Is(err, ErrRuntimeLogRefused)
+}
 
 func (h *Host) ApplicationHistoryAvailable() bool {
 	p, ok := h.out.(applicationHistoryProvider)
@@ -671,11 +681,30 @@ func ServingProcess(self identity.Process) func(*identity.Peer) bool {
 // ownProgram is LOG-P11's file-identity comparison.
 // imageReader reports whether peer, other than the serving process, reads
 // the runtime's records as its own program because it runs the runtime's
-// image.
-func (r *receiver) imageReader(peer *identity.Peer, target string) bool {
+// image, unless the runtime's records refuse that reader: a box, or any
+// reader once the person blocked reading them.
+func (r *receiver) imageReader(ctx context.Context, peer *identity.Peer, target string) bool {
+	return r.imageTarget(peer, target) && r.imagePeer(ctx, peer)
+}
+
+// imageTarget reports whether target is the serving runtime's program.
+func (r *receiver) imageTarget(peer *identity.Peer, target string) bool {
 	serving := r.applicationPolicy.ServingProgram
-	return peer != nil && serving != "" && identity.SameSubjectProgram(target, serving) &&
-		r.applicationPolicy.SameImage != nil && r.applicationPolicy.SameImage(peer)
+	return peer != nil && serving != "" && identity.SameSubjectProgram(target, serving)
+}
+
+// imagePeer reports whether peer runs the runtime's image and the runtime's
+// records admit it. It opens the peer's file and makes a rights decision.
+func (r *receiver) imagePeer(ctx context.Context, peer *identity.Peer) bool {
+	if r.applicationPolicy.SameImage == nil || !r.applicationPolicy.SameImage(peer) {
+		return false
+	}
+	if r.applicationPolicy.Runtime != nil {
+		if err := r.applicationPolicy.Runtime(ctx, peer); runtimeLogRefuses(err) {
+			return false
+		}
+	}
+	return true
 }
 
 func ownProgram(target, caller string) bool {
@@ -686,22 +715,56 @@ func ownProgram(target, caller string) bool {
 // the composition lists, compared as LOG-P11's own-records rule compares. Every other
 // target, and a composition that lists none, admits nobody this way.
 func (r *receiver) personTargetAdmits(ctx context.Context, peer *identity.Peer, state applicationCursor) error {
-	if state.AboutCaller || state.Selection != wire.ApplicationLogSelectionOneApp || r.applicationPolicy.RuntimeTargets == nil {
+	if !r.runtimeTarget(ctx, state) {
 		return errNotPerson
 	}
-	listed := false
-	for _, target := range r.applicationPolicy.RuntimeTargets(ctx) {
-		listed = listed || logstore.SameApplicationResource(target, state.Target)
-	}
-	if !listed {
-		return errNotPerson
-	}
-	if r.applicationPolicy.Runtime != nil {
-		if err := r.applicationPolicy.Runtime(ctx, peer); errors.Is(err, ErrRuntimeLogBlocked) || errors.Is(err, ErrRuntimeLogRefused) {
-			return err
-		}
+	if err := r.runtimeLogDecision(ctx, peer); err != nil {
+		return err
 	}
 	return r.memoryPersonAdmits(ctx, peer)
+}
+
+// runtimeTarget reports whether state names one of the runtime's own
+// programs that the composition lists.
+func (r *receiver) runtimeTarget(ctx context.Context, state applicationCursor) bool {
+	if state.AboutCaller || state.Selection != wire.ApplicationLogSelectionOneApp {
+		return false
+	}
+	return r.runtimeResource(ctx, state.Target)
+}
+
+// runtimeResource reports whether resource is one of the runtime's own
+// programs that the composition lists.
+func (r *receiver) runtimeResource(ctx context.Context, resource wire.ApplicationLogResource) bool {
+	if r.applicationPolicy.RuntimeTargets == nil {
+		return false
+	}
+	for _, target := range r.applicationPolicy.RuntimeTargets(ctx) {
+		if logstore.SameApplicationResource(target, resource) {
+			return true
+		}
+	}
+	return false
+}
+
+// personReadsResource is the one check of the person's own viewer for the
+// records of resource: the runtime's own records need the runtime-log
+// decision, and one that refuses or cannot be made leaves them out. Every
+// person read asks it for each emitter it serves.
+func (r *receiver) personReadsResource(ctx context.Context, peer *identity.Peer, resource wire.ApplicationLogResource) bool {
+	return !r.runtimeResource(ctx, resource) || r.runtimeLogDecision(ctx, peer) == nil
+}
+
+// runtimeLogDecision is the refusal of the runtime-log decision for peer,
+// or nil when it does not refuse.
+func (r *receiver) runtimeLogDecision(ctx context.Context, peer *identity.Peer) error {
+	if r.applicationPolicy.Runtime == nil {
+		return nil
+	}
+	if err := r.applicationPolicy.Runtime(ctx, peer); runtimeLogRefuses(err) {
+		return err
+	}
+	return nil
 }
 
 // aboutCallerRow marks a ReadAboutCaller row admitted by the caller-log check.

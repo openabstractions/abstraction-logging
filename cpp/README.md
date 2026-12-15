@@ -3,8 +3,8 @@
 *For C++ applications.*
 
 Send structured events to the machine's logging host. The C++ client contains no
-file sink, store, listener or local fallback. `Logger::Log` supplies schema and
-timestamp; applications supply the event.
+file sink, store, listener or local fallback. `AsyncHandler::log` supplies schema
+and timestamp; applications supply the event.
 
 **Development source:** this path is not a claim that a published package or an
 OS-installed service is available. C++ clients use the shared IPC runtime; the
@@ -23,24 +23,27 @@ target_link_libraries(my_app PRIVATE abstraction::facade_client)
 
 ```cpp
 #include <abstraction/facade/client.hpp>
+#include <abstraction/logging/async_handler.hpp>
 
-auto events = abstraction::facade::Discover().Log();
-events.Log(0, "worker started", {{"component", "worker"}});
+auto events = abstraction::logging::make_async_handler(abstraction::facade::discover().resolve_logging_sink());
+events->log(0, "worker started", {{"component", "worker"}});
 ```
 
-`my_app` is your existing CMake target. Discovery is lazy: the call to `Log`
-reports connection or encoding failure by exception. Handle it at your
-application's error boundary. There is no silent file fallback.
+`my_app` is your existing CMake target. Resolution reports a missing runtime
+by exception; handle it at your application's error boundary. The handler then
+queues each record and delivers it in the background, as the next section shows.
+There is no silent file fallback.
 
 For a dependency on logging alone, use
 `find_package(abstraction_logging CONFIG REQUIRED)` and link
-`abstraction::logging_client`; include `<abstraction/logging/client.hpp>` and
-construct `abstraction::logging::Logger`. Both routes use the same generated
+`abstraction::logging_client`; include `<abstraction/logging/rec.h>` and
+construct the generated `abstraction::logging::SinkClient` over an
+`abstraction::ipc::FrameTransport`. Both routes use the same generated
 `SinkClient` protocol and shared `abstraction::ipc` transport.
 
 ## Keep logging while the runtime restarts
 
-`Logger::write` is synchronous and reports each failure by exception. An
+The sink client's `write` is synchronous and reports each failure by exception. An
 application that logs from its working threads keeps an `AsyncHandler`
 (`<abstraction/logging/async_handler.hpp>`, contract `LOG-S12` and `LOG-S13`):
 

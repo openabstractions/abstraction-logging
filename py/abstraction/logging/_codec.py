@@ -6944,16 +6944,41 @@ def _service_request(service, method, arguments, timeout_ms=None):
     return frame
 
 
+# identity's ipc_client_max_frame: no client binding sends a larger request in
+# one frame, and a request in parts never carries timeout_ms.
+_SERVICE_CLIENT_MAX_FRAME = 2097152
+_SERVICE_TIMED = []
+
+
+def _service_timed():
+    """The bytes the encoder writes in place of a request's closing LF and }
+    when it carries timeout_ms, up to the value, and the closing bytes."""
+    if not _SERVICE_TIMED:
+        plain = _service_request("a.b/c@1", "M", b"{}")
+        timed = _service_request("a.b/c@1", "M", b"{}", timeout_ms=0)
+        # The encoder writes timeout_ms last; split its known final zero only.
+        if not (plain.endswith(b"\n}") and timed.startswith(plain[:-2]) and timed.endswith(b'"timeout_ms": 0\n}')):
+            raise Refusal("missing_field", 0)
+        _SERVICE_TIMED.extend((timed[len(plain) - 2:-3], timed[-2:]))
+    return _SERVICE_TIMED
+
+
 def _service_exchange(transport, service, method, arguments):
+    # One encoded request is the frame that is sent. A transport that reads
+    # timeout_ms gets its timed form only for a request that fits one frame.
     frame = _service_request(service, method, arguments)
     exchange = getattr(transport, "_exchange_frame_timed", None)
     if exchange is None:
         return transport.exchange_frame(frame)
-    timed = _service_request(service, method, arguments, timeout_ms=0)
-    # The encoder writes timeout_ms last. Split its known final zero only.
-    if not timed.endswith(b'"timeout_ms": 0\n}'):
+    insert, tail = _service_timed()
+    limit = getattr(transport, "max_frame", None)
+    if type(limit) is not int or not 0 < limit <= _SERVICE_CLIENT_MAX_FRAME:
+        limit = _SERVICE_CLIENT_MAX_FRAME
+    if len(frame) + len(insert) + 10 > limit:
+        return transport.exchange_frame(frame)
+    if not frame.endswith(tail):
         raise Refusal("missing_field", 0)
-    return exchange(frame, timed[:-3], timed[-2:])
+    return exchange(frame, frame[:-len(tail)] + insert, tail)
 
 
 def _service_check(kind, value, depth=0):
@@ -7000,6 +7025,108 @@ def _service_check(kind, value, depth=0):
                 _service_check(field_kind, item, depth + 1)
     if not valid:
         raise Refusal("wrong_type", 0)
+
+
+def _with_call_wait(transport, wait_ms):
+    # The transport with its own time limit widened by wait_ms, the time the
+    # receiver may hold this call's reply, when it offers with_call_wait as
+    # abstraction.ipc.FrameTransport does; any other transport is unchanged.
+    widen = getattr(transport, "with_call_wait", None)
+    if widen is None or type(wait_ms) is not int or wait_ms <= 0:
+        return transport
+    return widen(wait_ms)
+
+
+class ListRestart(Exception):
+    """A list helper's report of a gap after it gave items: the next step reads
+    the list again from its first item. Drop what this reading gave."""
+
+    def __init__(self, service, method):
+        super().__init__(f"{service} {method}: the list restarts after a gap")
+        self.service = service
+        self.method = method
+
+
+class ListRefusal(Exception):
+    """Ends a list helper when a page answers outcome, which is neither the
+    list's page word nor gap, or stalled: a page whose next cursor is the one
+    just asked for, or a gap directly after a restart. page is that page
+    record."""
+
+    def __init__(self, service, method, outcome, page):
+        super().__init__(f"{service} {method}: list refused: {outcome}")
+        self.service = service
+        self.method = method
+        self.outcome = outcome
+        self.page = page
+
+
+class _ListItems:
+    # A follower (follow=True) reads an observation: pages answers whose outcome
+    # is in pages from cursor, never ends by itself, keeps a repeated cursor and
+    # asks again after a call's error.
+    def __init__(self, read, service, method, pages, items, next, end, cursor="", gap="gap", follow=False):
+        self._read, self._service, self._method = read, service, method
+        self._pages, self._items_name, self._next, self._end = pages, items, next, end
+        self._gap, self._follow = gap, follow
+        self._cursor, self._held, self._items, self._at, self._last, self._done = cursor, False, [], 0, False, False
+        self._restarted, self._stalled = False, None
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        while True:
+            if self._at < len(self._items):
+                item = self._items[self._at]
+                self._at += 1
+                self._held = True
+                return item
+            if self._done or self._last:
+                self._done = True
+                raise StopIteration
+            if self._stalled is not None:
+                self._done = True
+                raise ListRefusal(self._service, self._method, "stalled", self._stalled)
+            try:
+                page = self._read(self._cursor)
+            except BaseException:
+                # A follower's next step asks again from the last cursor.
+                self._done = not self._follow
+                raise
+            outcome = getattr(page.outcome, "value", page.outcome)
+            if outcome == self._gap:
+                if self._restarted:
+                    self._done = True
+                    raise ListRefusal(self._service, self._method, "stalled", page)
+                self._restarted, self._cursor = True, ""
+                if self._held:
+                    self._held = False
+                    raise ListRestart(self._service, self._method)
+                continue
+            if outcome not in self._pages:
+                self._done = True
+                raise ListRefusal(self._service, self._method, outcome, page)
+            self._items, self._at = [page] if self._items_name is None else getattr(page, self._items_name), 0
+            asked, self._cursor, self._restarted = self._cursor, getattr(page, self._next), False
+            self._last = not self._follow and (self._cursor == "" or (self._end is not None and getattr(page, self._end)))
+            if not self._follow and not self._last and self._cursor == asked:
+                self._stalled = page
+
+    def close(self):
+        """Stop the list; the next step ends it."""
+        self._done = True
+
+
+def _list_all(items):
+    out = []
+    while True:
+        try:
+            for item in items:
+                out.append(item)
+            return out
+        except ListRestart:
+            out = []
 
 def service_name(frame):
     """Validate envelope/version for routing; dispatchers validate typed arguments."""
@@ -7688,7 +7815,7 @@ class HistoryObserverClient(HistoryObserver):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_history_observer_observe_arguments, _args, 1)
         _service_decode(_read_oa_history_observer_observe_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.logging/observer@1", "Observe", _arguments), "abstraction.logging/observer@1", "Observe")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.logging/observer@1", "Observe", _arguments), "abstraction.logging/observer@1", "Observe")
         _result = _service_decode(_read_oa_history_observer_observe_result, _payload, 1)
         return _result.value
 
@@ -7890,22 +8017,22 @@ class ApplicationHistoryReaderClient(ApplicationHistoryReader):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_application_history_reader_observe_about_caller_arguments, _args, 1)
         _service_decode(_read_oa_application_history_reader_observe_about_caller_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.logging/reader@2", "ObserveAboutCaller", _arguments), "abstraction.logging/reader@2", "ObserveAboutCaller")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.logging/reader@2", "ObserveAboutCaller", _arguments), "abstraction.logging/reader@2", "ObserveAboutCaller")
         _result = _service_decode(_read_oa_application_history_reader_observe_about_caller_result, _payload, 1)
         return _result.value
 
     def observe_about_caller_pages(self, since: str, cursor: str, max_records: int, max_bytes: int, wait_ms: int):
+        """observe_about_caller_pages gives every answer of ObserveAboutCaller that is page, and asks again from its
+        cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+        answers since the last fresh snapshot it reports ListRestart first: drop them.
+        A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+        Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+        and the next step asks again from the last answer's cursor; no call is retried
+        inside a step. The client's deadline and cancel apply; the helper adds no time
+        and no limit."""
         if type(wait_ms) is not int or not 0 <= wait_ms <= 30000:
             raise ValueError("observe wait_ms is 0..30000")
-        _observe_client = self
-        class _ObservePages:
-            def __iter__(self): return self
-            def __next__(self):
-                nonlocal cursor
-                _observe_page = _observe_client.observe_about_caller(since, cursor, max_records, max_bytes, wait_ms)
-                cursor = _observe_page.next
-                return _observe_page
-        return _ObservePages()
+        return _ListItems(lambda _observe_cursor: self.observe_about_caller(since, _observe_cursor, max_records, max_bytes, wait_ms), "abstraction.logging/reader@2", "ObserveAboutCaller", ("page", ), None, "next", None, cursor, "gap", True)
 
     def read_memory(self, target: ApplicationLogTarget, cursor: str, max_records: int, max_bytes: int, memory_only: bool, wait_ms: int) -> ApplicationMemoryPage:
         _service_check("ApplicationLogTarget", target)
@@ -7923,7 +8050,7 @@ class ApplicationHistoryReaderClient(ApplicationHistoryReader):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_application_history_reader_read_memory_arguments, _args, 1)
         _service_decode(_read_oa_application_history_reader_read_memory_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.logging/reader@2", "ReadMemory", _arguments), "abstraction.logging/reader@2", "ReadMemory")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.logging/reader@2", "ReadMemory", _arguments), "abstraction.logging/reader@2", "ReadMemory")
         _result = _service_decode(_read_oa_application_history_reader_read_memory_result, _payload, 1)
         return _result.value
 
@@ -8095,7 +8222,7 @@ class ApplicationHistoryObserverClient(ApplicationHistoryObserver):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_application_history_observer_observe_arguments, _args, 1)
         _service_decode(_read_oa_application_history_observer_observe_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.logging/observer@2", "Observe", _arguments), "abstraction.logging/observer@2", "Observe")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.logging/observer@2", "Observe", _arguments), "abstraction.logging/observer@2", "Observe")
         _result = _service_decode(_read_oa_application_history_observer_observe_result, _payload, 1)
         return _result.value
 
@@ -8269,22 +8396,22 @@ class SourceReaderClient(SourceReader):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_source_reader_follow_source_arguments, _args, 1)
         _service_decode(_read_oa_source_reader_follow_source_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.logging/source-reader@1", "FollowSource", _arguments), "abstraction.logging/source-reader@1", "FollowSource")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.logging/source-reader@1", "FollowSource", _arguments), "abstraction.logging/source-reader@1", "FollowSource")
         _result = _service_decode(_read_oa_source_reader_follow_source_result, _payload, 1)
         return _result.value
 
     def follow_source_pages(self, cursor: str, wait_ms: int):
+        """follow_source_pages gives every answer of FollowSource that is page, and asks again from its
+        cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+        answers since the last fresh snapshot it reports ListRestart first: drop them.
+        A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+        Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+        and the next step asks again from the last answer's cursor; no call is retried
+        inside a step. The client's deadline and cancel apply; the helper adds no time
+        and no limit."""
         if type(wait_ms) is not int or not 0 <= wait_ms <= 30000:
             raise ValueError("observe wait_ms is 0..30000")
-        _observe_client = self
-        class _ObservePages:
-            def __iter__(self): return self
-            def __next__(self):
-                nonlocal cursor
-                _observe_page = _observe_client.follow_source(cursor, wait_ms)
-                cursor = _observe_page.next
-                return _observe_page
-        return _ObservePages()
+        return _ListItems(lambda _observe_cursor: self.follow_source(_observe_cursor, wait_ms), "abstraction.logging/source-reader@1", "FollowSource", ("page", ), None, "next", None, cursor, "gap", True)
 
 
 class SourceReaderDispatcher:
@@ -8452,7 +8579,7 @@ class PackagerClient(Packager):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_packager_read_arguments, _args, 1)
         _service_decode(_read_oa_packager_read_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.logging/package@1", "Read", _arguments), "abstraction.logging/package@1", "Read")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.logging/package@1", "Read", _arguments), "abstraction.logging/package@1", "Read")
         _result = _service_decode(_read_oa_packager_read_result, _payload, 1)
         return _result.value
 
@@ -8597,7 +8724,7 @@ class ViewReaderClient(ViewReader):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_view_reader_observe_arguments, _args, 1)
         _service_decode(_read_oa_view_reader_observe_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.logging/view@1", "Observe", _arguments), "abstraction.logging/view@1", "Observe")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.logging/view@1", "Observe", _arguments), "abstraction.logging/view@1", "Observe")
         _result = _service_decode(_read_oa_view_reader_observe_result, _payload, 1)
         return _result.value
 

@@ -11,6 +11,8 @@ interface FrameTransport {
 
 export declare class ApplicationHistoryObserverClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Read with reader@2 semantics, waiting once at an empty physical end for 0..30000 ms. Unrelated writes can produce filtered progress. Cancellation, fixed deadline and bounded waiter capacity apply. Authorization is reevaluated before delivery; no decision is retained across waits or pages. */
   observe(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint, waitMs: bigint): Promise<ApplicationLogPage>;
 }
@@ -19,6 +21,8 @@ export declare const ApplicationHistoryObserverService: Readonly<{ wireName: "ab
 
 export declare class ApplicationHistoryReaderClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Read one or all emitting programs. Bounds are 1..256 returned records and 1..65536 encoded Record bytes; scan work is independently bounded. Empty cursor starts earliest retained history; end fixes the current physical end. One consistent Rights snapshot governs selection and concrete outgoing emitters. No fallback to account-wide reader@1 is permitted. */
   read(target: ApplicationLogTarget, cursor: string, maxRecords: bigint, maxBytes: bigint): Promise<ApplicationLogPage>;
   /** Read a single emitting program under Read's rights and bounds. Empty cursor starts the earliest retained history; end fixes the current physical end. Continue only with this method's cursor. Any withheld record of the selected program in the scanned range gives incomplete. An earlier reader@2 answers unknown_method. */
@@ -143,6 +147,8 @@ export declare const CrashOutcome: Readonly<{ Recorded: "recorded"; Unavailable:
 /** Crash reports a process sends about itself. */
 export declare class CrashReporterClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Report the caller's own crash. The reply confirms the service received it; the crashing process then ends as its language would. The service stamps the time and the caller's proven identity, writes one record at ERROR+4 with the crash attributes and persists the caller's records from before it (LOG-S16, LOG-S18). A repeated report writes a second record. */
   report(crash: Crash): Promise<CrashOutcome | (string & {})>;
 }
@@ -157,6 +163,8 @@ export declare class DispatchError extends Error {
 /** Authorized bounded long-poll history observation with provider-owned notifications. */
 export declare class HistoryObserverClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Read with the same bounds and cursor semantics as HistoryReader. Cursor end fixes the current end when the call begins and returns only records appended after it. At an empty current end, wait up to wait_ms (0..30000) for a provider notification, then reread once; expiry may return an empty current-end page. Cancellation stops waiting and does not undo logging. Providers without observation return unsupported. Bounded waiter capacity exhaustion returns unavailable. Authorization is rechecked before records return. This is long-poll observation; external file writers have no notification promise. */
   observe(cursor: string, maxRecords: bigint, maxBytes: bigint, waitMs: bigint): Promise<Page>;
 }
@@ -169,6 +177,8 @@ export declare const HistoryPageOutcome: Readonly<{ Page: "page"; Gap: "gap"; Un
 /** Authorized bounded access to retained logging history. Applications receive records and opaque cursors; history location and retention belong to the provider. */
 export declare class HistoryReaderClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Read the retained provider's current physical byte count and effective active budgets under the same native authorization as Read. An absent budget means known unlimited; a present limit of zero is zero. A provider that cannot establish its active budget returns unavailable. oldest is the first retained record's time in append/Read order, absent on empty history. No cleanup authority or file location is exposed. An earlier reader@1 returns unknown_method. */
   usage(): Promise<HistoryUsageResult>;
   /** Read retained records through the service. Empty cursor starts at earliest retained history. Cursor end (history_cursor_words) starts at the current end: the page holds no records, at_end is true and next continues from that end. Limits are 1..256 records and 1..65536 encoded-record bytes; a first record that exceeds the byte limit gives record_too_large. A provider without history gives unavailable. Cursors may expire on restart or retention changes, reported as gap. Snapshot reads may be repeated at end; this method promises no subscription or persistence acknowledgement. The receiving service authorizes history access from native caller evidence. */
@@ -227,6 +237,20 @@ export interface JsonRecords {
   PackageManifest: PackageManifest;
   ViewSelection: ViewSelection;
   ViewPage: ViewPage;
+}
+
+export declare class ListRefusal extends Error {
+  constructor(service: string, method: string, outcome: string, page: unknown);
+  service: string;
+  method: string;
+  outcome: string;
+  page: unknown;
+}
+
+export declare class ListRestart extends Error {
+  constructor(service: string, method: string);
+  service: string;
+  method: string;
 }
 
 // data carries bytes from offset, at most package_chunk_bytes, and eof is true
@@ -320,6 +344,8 @@ export interface PackageRequest {
 /** Debug packages of log records, prepared by the logging service. */
 export declare class PackagerClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Prepare a debug package of the request's window. The service builds it in the background and returns its id at once. all_programs selects the programs the caller may read; a named program or source the caller may not read is listed in the manifest as refused, decided from rights alone, with no content. */
   prepare(request: PackageRequest): Promise<PackagePreparation>;
   /** Read a prepared package from offset, at most package_chunk_bytes. While it is preparing, wait up to wait_ms (0..30000) for it, then answer once; preparing only when the wait expires. Only the program that prepared it, under the same account, reads it; any other caller gets unknown. */
@@ -383,6 +409,8 @@ export declare const ServiceErrorCode: Readonly<{ HandlerError: "handler_error";
 /** [Sink](https://openabstractions.github.io/reference.html#concept-log.sink). A sink for structured log records across a service boundary. */
 export declare class SinkClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Submit a log record. Completion confirms local transport submission only. */
   write(record: Record): Promise<void>;
 }
@@ -428,6 +456,8 @@ export interface SourcePage {
 /** Authorized bounded reads from fixed, read-only operating-system log sources. */
 export declare class SourceReaderClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** List the runtime's fixed platform source identifiers and current access status. Source IDs are not paths or query expressions. Per-source OA rights are checked before native probing; a refused source is listed as permission_denied without a native access attempt. */
   sources(): Promise<SourceCatalog>;
   /** Read one fixed source with bounds of 1..256 entries and 1..65536 encoded SourceRecord bytes. The service checks the exact source-specific right before native access. A provider without a source returns unsupported; OA policy denial returns not_permitted, known native access denial returns forbidden and uncertainty returns unavailable. Invalid semantic bounds return invalid. Refusals contain no records, preserve the supplied cursor and never announce end. Empty cursor starts at the earliest visible retained entry the native API exposes. Cursors bind source ID and reader instance; source mismatch, restart or retention loss returns gap and preserves the cursor. No cross-source ordering, complete-capture claim or observation guarantee is made. */
@@ -471,6 +501,8 @@ export interface ViewPage {
 /** The unified view of OA records and native operating-system logs. */
 export declare class ViewReaderClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Read the selection newest first, from until or the cursor toward since. Each row is admitted under its own right: an OA record as reader@2 admits it, a native row under source:<id>. Rights are decided again on every page. An empty cursor starts at until. A cursor sealed for another caller or selection is invalid; one that no longer resolves continues from its time boundary and names the sources in gaps. */
   read(selection: ViewSelection, cursor: string, maxRows: bigint): Promise<ViewPage>;
   /** Return rows after the cursor, oldest first, waiting up to wait_ms for one. An empty cursor starts at the current end. The continuation is follow. A position that no longer resolves continues from the current end and names the source in gaps. */

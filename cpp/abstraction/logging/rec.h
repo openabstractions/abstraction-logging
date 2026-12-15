@@ -8032,19 +8032,34 @@ inline std::string service_name(std::string_view frame){return detail::service_p
 struct FrameExchanger{virtual ~FrameExchanger()=default;virtual std::string exchange_frame(std::string_view frame)=0;};
 struct ServiceError:std::runtime_error{std::string code,message;ServiceError(std::string c,std::string m):std::runtime_error(m.empty()?c:m),code(c),message(m){}};
 namespace detail {
+// The bytes the encoder writes in place of a request's closing LF and } when
+// it carries timeout_ms, up to the value, and the closing bytes: the
+// depth-zero envelope writes timeout_ms last.
+inline const std::pair<std::string,std::string>& service_timed(){
+ static const std::pair<std::string,std::string> parts=[]{
+  OAServiceFrame v;v.version=1;v.service="a.b/c@1";v.method="M";v.arguments="{}";
+  std::string plain,timed;enc_oa_service_frame(plain,v,0);v.timeout_ms=0;enc_oa_service_frame(timed,v,0);
+  const auto cut=plain.size()-2;
+  if(plain.size()<2||plain.compare(cut,2,"\n}")!=0||timed.compare(0,cut,plain,0,cut)!=0||timed.size()<cut+3||timed.compare(timed.size()-3,3,"0\n}")!=0)throw DispatchError("malformed");
+  return std::pair<std::string,std::string>(timed.substr(cut,timed.size()-3-cut),timed.substr(timed.size()-2));
+ }();
+ return parts;
+}
+// Rebuilds the one encoded request with the remaining milliseconds when the
+// transport writes it to a peer that reads timeout_ms.
 struct ServiceRetime {
- OAServiceFrame& request;
+ std::string_view frame;
  void operator()(std::uint32_t remaining_ms,std::string& rebuilt) const {
-  request.timeout_ms=remaining_ms;
-  rebuilt.clear();
-  enc_oa_service_frame(rebuilt,request,0);
-  service_payload(rebuilt);
+  const auto& [insert,tail]=service_timed();
+  if(frame.size()<tail.size()||frame.substr(frame.size()-tail.size())!=tail)throw DispatchError("malformed");
+  rebuilt.assign(frame.data(),frame.size()-tail.size());
+  rebuilt+=insert;rebuilt+=std::to_string(remaining_ms);rebuilt+=tail;
  }
 };
 template<class Transport,class Access=::abstraction::ipc::detail::GeneratedFrameCall>
-auto exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame& request,int)
- -> decltype(Access::exchange(transport,frame,ServiceRetime{request})) {
- return Access::exchange(transport,frame,ServiceRetime{request});
+auto exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame&,int)
+ -> decltype(Access::exchange(transport,frame,ServiceRetime{frame})) {
+ return Access::exchange(transport,frame,ServiceRetime{frame});
 }
 template<class Transport>
 decltype(auto) exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame&,long) {
@@ -8131,13 +8146,52 @@ template<class... Services>std::string describe_endpoint_with_checks(std::string
  }catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
 }
 template<class... Services>std::string describe_endpoint(std::string_view frame,const std::string& program,const std::string& version,const Services&... services){return describe_endpoint_with_checks(frame,program,version,std::vector<EndpointProducerCheck>{},services...);}
+
+namespace detail {
+// The transport with its own time limit widened by wait_ms, the time the
+// receiver may hold this call's reply, when it offers with_call_wait as
+// ipc::FrameTransport does; any other transport is used as it is.
+template<class Transport>
+auto with_call_wait(Transport& transport,std::int64_t wait_ms,int)->decltype(transport.with_call_wait(std::uint32_t{})){return transport.with_call_wait(wait_ms<=0?0u:wait_ms>std::int64_t(UINT32_MAX)?UINT32_MAX:std::uint32_t(wait_ms));}
+template<class Transport>
+Transport& with_call_wait(Transport& transport,std::int64_t,long){return transport;}
+}  // namespace detail
+// ListRestart is a list helper's report of a gap after it gave items: the next
+// step reads the list again from its first item. Drop what this reading gave.
+struct ListRestart:std::runtime_error{std::string service,method;ListRestart(std::string s,std::string m):std::runtime_error(s+" "+m+": the list restarts after a gap"),service(std::move(s)),method(std::move(m)){}};
+// ListRefusal ends a list helper when a page answers outcome, which is neither
+// the list's page word nor gap, or "stalled": a page whose next cursor is the
+// one just asked for, or a gap directly after a restart. page is that page
+// record.
+template<class Page>struct ListRefusal:std::runtime_error{std::string service,method,outcome;Page page;ListRefusal(std::string s,std::string m,std::string o,Page p):std::runtime_error(s+" "+m+": list refused: "+o),service(std::move(s)),method(std::move(m)),outcome(std::move(o)),page(std::move(p)){}};
+namespace detail {
+template<class Page,class Item,class Read>class ListItems{
+Read read_;const char* service_;const char* method_;std::vector<std::string> pages_;void(*fill_)(std::vector<Item>&,Page&);std::string Page::*next_;bool Page::*end_;const char* gap_;bool follow_;
+std::string cursor_;bool held_=false,last_=false,done_=false,restarted_=false;std::optional<Page> stalled_;std::vector<Item> buffer_;std::size_t at_=0;
+public:
+// A follower (follow) reads an observation: pages answers whose outcome is in
+// pages from cursor, never ends by itself, keeps a repeated cursor and asks
+// again after a call's error.
+ListItems(Read read,const char* service,const char* method,std::vector<std::string> pages,void(*fill)(std::vector<Item>&,Page&),std::string Page::*next,bool Page::*end,std::string cursor="",const char* gap="gap",bool follow=false):read_(std::move(read)),service_(service),method_(method),pages_(std::move(pages)),fill_(fill),next_(next),end_(end),gap_(gap),follow_(follow),cursor_(std::move(cursor)){}
+// next gives the next item, or nothing at the end of the list. It throws
+// ListRestart, ListRefusal<Page> or the call's own error.
+std::optional<Item> next(){for(;;){if(at_<buffer_.size()){held_=true;return std::move(buffer_[at_++]);}if(done_||last_){done_=true;return std::nullopt;}if(stalled_){done_=true;throw ListRefusal<Page>(service_,method_,"stalled",std::move(*stalled_));}std::optional<Page> page;try{page.emplace(read_(cursor_));}catch(...){done_=!follow_;throw;}std::string word(wire_name(page->outcome));if(gap_&&word==gap_){if(restarted_){done_=true;throw ListRefusal<Page>(service_,method_,"stalled",std::move(*page));}restarted_=true;cursor_.clear();if(held_){held_=false;throw ListRestart(service_,method_);}continue;}bool known=false;for(const auto& w:pages_)known=known||w==word;if(!known){done_=true;throw ListRefusal<Page>(service_,method_,word,std::move(*page));}std::string asked=std::move(cursor_);cursor_=(*page).*next_;restarted_=false;last_=!follow_&&(cursor_.empty()||(end_&&(*page).*end_));if(!follow_&&!last_&&cursor_==asked)stalled_=*page;fill_(buffer_,*page);at_=0;}}
+// close stops the list; the next call ends it.
+void close(){done_=true;}
+struct End{};
+struct Iterator{ListItems* list;std::optional<Item> value;Iterator& operator++(){value=list->next();return *this;}void close(){list->close();value.reset();}const Item& operator*()const{return *value;}bool operator!=(End)const{return value.has_value();}};
+Iterator begin(){Iterator it{this,std::nullopt};++it;return it;}
+End end(){return {};}
+};
+template<class Item,class Items>std::vector<Item> list_all(Items items){std::vector<Item> out;for(;;){try{while(auto item=items.next())out.push_back(std::move(*item));return out;}catch(const ListRestart&){out.clear();}}}
+}  // namespace detail
 struct Sink{virtual ~Sink()=default;
 virtual void write(const Record& record)=0;
 };
 template<class Transport>struct SinkClient:Sink{Transport& transport_;explicit SinkClient(Transport&t):transport_(t){}
 void write(const Record& record)override{detail::OASinkWriteArguments args;
 args.record=record;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/sink@1";v.method="Write";detail::enc_oa_sink_write_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/sink@1";v.method="Write";detail::enc_oa_sink_write_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 transport_.write_frame(frame);}
 };
 struct SinkService{inline static constexpr std::string_view kWireName="abstraction.logging/sink@1";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=SinkClient<Transport>;};
@@ -8163,7 +8217,7 @@ virtual std::string report(const Crash& crash)=0;
 template<class Transport>struct CrashReporterClient:CrashReporter{Transport& transport_;explicit CrashReporterClient(Transport&t):transport_(t){}
 std::string report(const Crash& crash)override{detail::OACrashReporterReportArguments args;
 args.crash=crash;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/crash@1";v.method="Report";detail::enc_oa_crash_reporter_report_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/crash@1";v.method="Report";detail::enc_oa_crash_reporter_report_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_crash_reporter_report_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8293,7 +8347,7 @@ virtual Page read(const std::string& cursor,const std::int64_t& max_records,cons
 };
 template<class Transport>struct HistoryReaderClient:HistoryReader{Transport& transport_;explicit HistoryReaderClient(Transport&t):transport_(t){}
 HistoryUsageResult usage()override{detail::OAHistoryReaderUsageArguments args;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@1";v.method="Usage";detail::enc_oa_history_reader_usage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@1";v.method="Usage";detail::enc_oa_history_reader_usage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_reader_usage_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="available")!=result.value.usage.has_value()) throw ServiceError("invalid_result","");
 return result.value;
@@ -8302,7 +8356,7 @@ Page read(const std::string& cursor,const std::int64_t& max_records,const std::i
 args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@1";v.method="Read";detail::enc_oa_history_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@1";v.method="Read";detail::enc_oa_history_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8373,8 +8427,8 @@ args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/observer@1";v.method="Observe";detail::enc_oa_history_observer_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/observer@1";v.method="Observe";detail::enc_oa_history_observer_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 };
@@ -8431,7 +8485,7 @@ args.target=target;
 args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="Read";detail::enc_oa_application_history_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="Read";detail::enc_oa_application_history_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8440,7 +8494,7 @@ args.target=target;
 args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadComplete";detail::enc_oa_application_history_reader_read_complete_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadComplete";detail::enc_oa_application_history_reader_read_complete_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_complete_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8449,7 +8503,7 @@ args.since=since;
 args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadAboutCaller";detail::enc_oa_application_history_reader_read_about_caller_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadAboutCaller";detail::enc_oa_application_history_reader_read_about_caller_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8459,8 +8513,8 @@ args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ObserveAboutCaller";detail::enc_oa_application_history_reader_observe_about_caller_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_observe_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ObserveAboutCaller";detail::enc_oa_application_history_reader_observe_about_caller_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_observe_about_caller_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 ApplicationMemoryPage read_memory(const ApplicationLogTarget& target,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const bool& memory_only,const std::int64_t& wait_ms)override{detail::OAApplicationHistoryReaderReadMemoryArguments args;
@@ -8470,20 +8524,19 @@ args.max_records=max_records;
 args.max_bytes=max_bytes;
 args.memory_only=memory_only;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadMemory";detail::enc_oa_application_history_reader_read_memory_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_memory_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/reader@2";v.method="ReadMemory";detail::enc_oa_application_history_reader_read_memory_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_reader_read_memory_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
-auto observe_about_caller_pages(const std::string& since,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const std::int64_t& wait_ms){if(wait_ms<0||wait_ms>30000)throw std::invalid_argument("observe wait_ms is 0..30000");detail::OAApplicationHistoryReaderObserveAboutCallerArguments _observe_args;
-_observe_args.since=since;
-_observe_args.cursor=cursor;
-_observe_args.max_records=max_records;
-_observe_args.max_bytes=max_bytes;
-_observe_args.wait_ms=wait_ms;
-using PageType=ApplicationLogPage;struct Range {struct End{};struct Iterator {ApplicationHistoryReaderClient* client;detail::OAApplicationHistoryReaderObserveAboutCallerArguments* args;PageType* value;bool* closed;
-Iterator& operator++(){if(!*closed){auto page=client->observe_about_caller(args->since,args->cursor,args->max_records,args->max_bytes,args->wait_ms);args->cursor=page.next;*value=page;}return *this;}
-const PageType& operator*()const{return *value;}bool operator!=(End)const{return !*closed;}void close(){*closed=true;}
-};ApplicationHistoryReaderClient* client;detail::OAApplicationHistoryReaderObserveAboutCallerArguments args;PageType value{};bool closed=false;Iterator begin(){Iterator it{client,&args,&value,&closed};++it;return it;}End end(){return {};}};return Range{this,_observe_args};}
+// observe_about_caller_pages gives every answer of ObserveAboutCaller that is page, and asks again from its
+// cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+// answers since the last fresh snapshot it reports ListRestart first: drop them.
+// A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+// Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+// and the next step asks again from the last answer's cursor; no call is retried
+// inside a step. The client's deadline and cancel apply; the helper adds no time
+// and no limit.
+auto observe_about_caller_pages(const std::string& since,const std::string& cursor,const std::int64_t& max_records,const std::int64_t& max_bytes,const std::int64_t& wait_ms){if(wait_ms<0||wait_ms>30000)throw std::invalid_argument("observe wait_ms is 0..30000");auto observe_read=[this,since,max_records,max_bytes,wait_ms](const std::string& observe_cursor){return this->observe_about_caller(since,observe_cursor,max_records,max_bytes,wait_ms);};return detail::ListItems<ApplicationLogPage,ApplicationLogPage,decltype(observe_read)>(observe_read,"abstraction.logging/reader@2","ObserveAboutCaller",{"page"},[](std::vector<ApplicationLogPage>& out,ApplicationLogPage& page){out.clear();out.push_back(std::move(page));},&ApplicationLogPage::next,nullptr,cursor,"gap",true);}
 };
 struct ApplicationHistoryReaderService{inline static constexpr std::string_view kWireName="abstraction.logging/reader@2";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=ApplicationHistoryReaderClient<Transport>;};
 struct ApplicationHistoryReaderDispatcher:FrameWriter,FrameExchanger{ApplicationHistoryReader&handler;explicit ApplicationHistoryReaderDispatcher(ApplicationHistoryReader&h):handler(h){}
@@ -8595,8 +8648,8 @@ args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/observer@2";v.method="Observe";detail::enc_oa_application_history_observer_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/observer@2";v.method="Observe";detail::enc_oa_application_history_observer_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_application_history_observer_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 };
@@ -8648,7 +8701,7 @@ virtual SourcePage follow_source(const std::string& cursor,const std::int64_t& w
 };
 template<class Transport>struct SourceReaderClient:SourceReader{Transport& transport_;explicit SourceReaderClient(Transport&t):transport_(t){}
 SourceCatalog sources()override{detail::OASourceReaderSourcesArguments args;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="Sources";detail::enc_oa_source_reader_sources_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="Sources";detail::enc_oa_source_reader_sources_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_sources_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8657,30 +8710,32 @@ args.source_id=source_id;
 args.cursor=cursor;
 args.max_records=max_records;
 args.max_bytes=max_bytes;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="Read";detail::enc_oa_source_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="Read";detail::enc_oa_source_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 SourcePage start_at_end(const std::string& source_id)override{detail::OASourceReaderStartAtEndArguments args;
 args.source_id=source_id;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="StartAtEnd";detail::enc_oa_source_reader_start_at_end_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="StartAtEnd";detail::enc_oa_source_reader_start_at_end_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_start_at_end_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 SourcePage follow_source(const std::string& cursor,const std::int64_t& wait_ms)override{detail::OASourceReaderFollowSourceArguments args;
 args.cursor=cursor;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="FollowSource";detail::enc_oa_source_reader_follow_source_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_follow_source_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/source-reader@1";v.method="FollowSource";detail::enc_oa_source_reader_follow_source_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_source_reader_follow_source_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
-auto follow_source_pages(const std::string& cursor,const std::int64_t& wait_ms){if(wait_ms<0||wait_ms>30000)throw std::invalid_argument("observe wait_ms is 0..30000");detail::OASourceReaderFollowSourceArguments _observe_args;
-_observe_args.cursor=cursor;
-_observe_args.wait_ms=wait_ms;
-using PageType=SourcePage;struct Range {struct End{};struct Iterator {SourceReaderClient* client;detail::OASourceReaderFollowSourceArguments* args;PageType* value;bool* closed;
-Iterator& operator++(){if(!*closed){auto page=client->follow_source(args->cursor,args->wait_ms);args->cursor=page.next;*value=page;}return *this;}
-const PageType& operator*()const{return *value;}bool operator!=(End)const{return !*closed;}void close(){*closed=true;}
-};SourceReaderClient* client;detail::OASourceReaderFollowSourceArguments args;PageType value{};bool closed=false;Iterator begin(){Iterator it{client,&args,&value,&closed};++it;return it;}End end(){return {};}};return Range{this,_observe_args};}
+// follow_source_pages gives every answer of FollowSource that is page, and asks again from its
+// cursor. After gap it asks again from an empty cursor, a fresh snapshot; when it gave
+// answers since the last fresh snapshot it reports ListRestart first: drop them.
+// A gap directly after a fresh snapshot ends it with ListRefusal "stalled".
+// Another outcome ends it with ListRefusal. A call's error comes back unchanged,
+// and the next step asks again from the last answer's cursor; no call is retried
+// inside a step. The client's deadline and cancel apply; the helper adds no time
+// and no limit.
+auto follow_source_pages(const std::string& cursor,const std::int64_t& wait_ms){if(wait_ms<0||wait_ms>30000)throw std::invalid_argument("observe wait_ms is 0..30000");auto observe_read=[this,wait_ms](const std::string& observe_cursor){return this->follow_source(observe_cursor,wait_ms);};return detail::ListItems<SourcePage,SourcePage,decltype(observe_read)>(observe_read,"abstraction.logging/source-reader@1","FollowSource",{"page"},[](std::vector<SourcePage>& out,SourcePage& page){out.clear();out.push_back(std::move(page));},&SourcePage::next,nullptr,cursor,"gap",true);}
 };
 struct SourceReaderService{inline static constexpr std::string_view kWireName="abstraction.logging/source-reader@1";inline static constexpr std::string_view kCapability="abstraction.logging";template<class Transport>using Client=SourceReaderClient<Transport>;};
 struct SourceReaderDispatcher:FrameWriter,FrameExchanger{SourceReader&handler;explicit SourceReaderDispatcher(SourceReader&h):handler(h){}
@@ -8775,7 +8830,7 @@ virtual PackageChunk read(const std::string& id,const std::int64_t& offset,const
 template<class Transport>struct PackagerClient:Packager{Transport& transport_;explicit PackagerClient(Transport&t):transport_(t){}
 PackagePreparation prepare(const PackageRequest& request)override{detail::OAPackagerPrepareArguments args;
 args.request=request;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/package@1";v.method="Prepare";detail::enc_oa_packager_prepare_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/package@1";v.method="Prepare";detail::enc_oa_packager_prepare_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_packager_prepare_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8783,8 +8838,8 @@ PackageChunk read(const std::string& id,const std::int64_t& offset,const std::in
 args.id=id;
 args.offset=offset;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/package@1";v.method="Read";detail::enc_oa_packager_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_packager_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/package@1";v.method="Read";detail::enc_oa_packager_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_packager_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 };
@@ -8852,7 +8907,7 @@ ViewPage read(const ViewSelection& selection,const std::string& cursor,const std
 args.selection=selection;
 args.cursor=cursor;
 args.max_rows=max_rows;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/view@1";v.method="Read";detail::enc_oa_view_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/view@1";v.method="Read";detail::enc_oa_view_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_view_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -8861,8 +8916,8 @@ args.selection=selection;
 args.cursor=cursor;
 args.max_rows=max_rows;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/view@1";v.method="Observe";detail::enc_oa_view_reader_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_view_reader_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.logging/view@1";v.method="Observe";detail::enc_oa_view_reader_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_view_reader_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 };

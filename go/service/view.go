@@ -87,6 +87,9 @@ type viewRequest struct {
 	refused []string
 	gaps    []string
 	decided map[string]bool
+	// image is imagePeer's answer for this decision round: 0 not yet
+	// decided, 1 admitted, -1 refused.
+	image int8
 }
 
 // viewRow is a row with its parsed instant.
@@ -341,7 +344,7 @@ func (r viewReceiver) begin(selection wire.ViewSelection, maxRows int64) (*viewR
 // that cannot be obtained is errViewUnavailable, never a refusal.
 func (v *viewRequest) decide(ctx context.Context) error {
 	v.person = v.memoryPersonAdmits(ctx, v.peer) == nil
-	v.targets, v.sources, v.refused, v.decided = nil, nil, nil, map[string]bool{}
+	v.targets, v.sources, v.refused, v.decided, v.image = nil, nil, nil, map[string]bool{}, 0
 	unavailable := func(err error) bool {
 		return ctx.Err() != nil || errors.Is(err, ErrHistoryPolicyUnavailable) || errors.Is(err, ErrSourcePolicyUnavailable)
 	}
@@ -358,7 +361,7 @@ func (v *viewRequest) decide(ctx context.Context) error {
 				v.refused = append(v.refused, program)
 				continue
 			}
-			if !v.person && !v.ownRecords(v.peer, target.Program, v.caller) && !v.imageReader(v.peer, target.Program) {
+			if !v.person && !v.ownRecords(v.peer, target.Program, v.caller) && !v.imageReader(ctx, v.peer, target.Program) {
 				if _, err := v.applicationPolicy.Check(ctx, v.peer, ApplicationHistoryQuery{Selection: wire.ApplicationLogSelectionOneApp, Target: target}); err != nil {
 					if unavailable(err) {
 						return errViewUnavailable
@@ -425,6 +428,21 @@ func (v *viewRequest) targetOf(emitter logstore.Emitter) int {
 	return -1
 }
 
+// imageReader is receiver.imageReader with the peer's image decided once
+// per decision round, however many runtime rows the round reads.
+func (v *viewRequest) imageReader(ctx context.Context, peer *identity.Peer, target string) bool {
+	if !v.imageTarget(peer, target) {
+		return false
+	}
+	if v.image == 0 {
+		v.image = -1
+		if v.imagePeer(ctx, peer) {
+			v.image = 1
+		}
+	}
+	return v.image == 1
+}
+
 // admits decides an emitter as reader@2 decides it, once per decision round.
 // A box with no named program reads its own records alone.
 func (v *viewRequest) admits(ctx context.Context, emitter *logstore.Emitter) bool {
@@ -437,7 +455,7 @@ func (v *viewRequest) admits(ctx context.Context, emitter *logstore.Emitter) boo
 	}
 	resource := emitter.Resource()
 	key := string(logstore.EncodeApplicationResource(resource))
-	if !v.person && emitter.Subject != "" && !v.ownRecords(v.peer, resource.Program, v.caller) && v.imageReader(v.peer, resource.Program) {
+	if !v.person && emitter.Subject != "" && !v.ownRecords(v.peer, resource.Program, v.caller) && v.imageReader(ctx, v.peer, resource.Program) {
 		// A row about another caller's request stays with that caller and
 		// the person.
 		return false
@@ -445,7 +463,7 @@ func (v *viewRequest) admits(ctx context.Context, emitter *logstore.Emitter) boo
 	if allowed, ok := v.decided[key]; ok {
 		return allowed
 	}
-	allowed := v.person || v.ownRecords(v.peer, resource.Program, v.caller) || v.imageReader(v.peer, resource.Program)
+	allowed := v.person && v.personReadsResource(ctx, v.peer, resource) || v.ownRecords(v.peer, resource.Program, v.caller) || v.imageReader(ctx, v.peer, resource.Program)
 	if !allowed && !(v.boxed && len(v.selection.Programs) == 0) {
 		query := ApplicationHistoryQuery{Selection: wire.ApplicationLogSelectionAllApps, Emitters: []wire.ApplicationLogResource{resource}}
 		if len(v.selection.Programs) > 0 {

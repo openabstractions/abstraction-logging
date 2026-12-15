@@ -20,7 +20,7 @@ from abstraction.logging.handler import DEFAULT_MAX_MESSAGE_BYTES, ServiceHandle
 FIXTURE = Path(__file__).resolve().parents[3] / "conformance" / "faults" / "sink-outage" / "oversized-record.json"
 
 try:
-    from abstraction.ipc import FrameError, INVALID_ARGUMENT
+    from abstraction.ipc import FrameError, TOO_LARGE
 except ImportError:  # abstraction.ipc is not on the path
     FrameError = None
 
@@ -38,7 +38,7 @@ class RefusingSink:
     def write(self, record):
         with self.lock:
             if record.msg == self.refuse:
-                raise FrameError(INVALID_ARGUMENT, "frame must be bounded bytes")
+                raise FrameError(TOO_LARGE, "request larger than one frame; nothing was sent")
             self.delivered.append(record)
 
     def rebind(self):

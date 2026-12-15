@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/fileid"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
 
@@ -59,7 +60,7 @@ func PrepareApplicationResource(program string) (wire.ApplicationLogResource, er
 
 func SameApplicationResource(a, b wire.ApplicationLogResource) bool {
 	return ValidApplicationResource(a) && ValidApplicationResource(b) &&
-		identity.SameNormalizedSubjectProgramKeyed(a.Program, b.Program,
+		fileid.SubjectPlace(a.Program).SameSubject(fileid.SubjectPlace(b.Program),
 			func() string { return a.CapturedFileKey }, func() string { return b.CapturedFileKey })
 }
 

@@ -145,7 +145,12 @@ func (h *Host) Serve(ctx context.Context) error {
 				applicationPolicy := h.applicationPolicy
 				sources, sourcePolicy, protected := h.sources, h.sourcePolicy, h.protected
 				h.lifecycle.Unlock()
-				handler := &receiver{out: h.out, call: call, owner: h.owner, observers: h.observers, history: policy, sources: sources, sourcePolicy: sourcePolicy, protected: protected, ctx: requestContext, applicationPolicy: applicationPolicy, applicationSeal: h.applicationSeal, onError: h.OnError, packages: h.packages, hostContext: h.ctx, keepInfoMilestone: h.KeepInfoMilestone}
+				// Each permission check takes at most the caller's timeout_ms;
+				// following the log keeps the call's context.
+				check := callCheckTime(requestContext, call.Frame)
+				policy, sourcePolicy, applicationPolicy = checkedHistory(check, policy), checkedSource(check, sourcePolicy), checkedApplication(check, applicationPolicy)
+				keep := checkedMilestone(check, h.KeepInfoMilestone)
+				handler := &receiver{out: h.out, call: call, owner: h.owner, observers: h.observers, history: policy, sources: sources, sourcePolicy: sourcePolicy, protected: protected, ctx: requestContext, applicationPolicy: applicationPolicy, applicationSeal: h.applicationSeal, onError: h.OnError, packages: h.packages, hostContext: h.ctx, keepInfoMilestone: keep}
 				var name string
 				name, err = wire.ServiceName(call.Frame)
 				if err == nil {

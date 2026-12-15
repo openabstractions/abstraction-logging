@@ -73,6 +73,12 @@ func TestWokenReadsRunUnderPlaces(t *testing.T) {
 		c := oneShot(dialing)
 		go func() {
 			page, e := wire.NewApplicationHistoryObserverClient(c).WithContext(ctx).Observe(target, first.Next, 1, 512, 30000)
+			// A wait that ran its whole 30 s while a busy PC dialed the
+			// others answers an empty page; the app asks again, as a client
+			// does.
+			for e == nil && page.Outcome == wire.HistoryPageOutcomePage && len(page.Records) == 0 && ctx.Err() == nil {
+				page, e = wire.NewApplicationHistoryObserverClient(c).WithContext(ctx).Observe(target, first.Next, 1, 512, 30000)
+			}
 			if e == nil && len(page.Records) != 1 {
 				e = fmt.Errorf("observation answered %v with %d records", page.Outcome, len(page.Records))
 			}

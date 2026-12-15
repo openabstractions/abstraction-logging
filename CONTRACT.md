@@ -194,15 +194,26 @@ service, as a program using a graphics API requires its driver (owner
 ruling, 2026-09-16). When no runtime is installed or reachable, or the
 runtime offers no logging sink, the eager resolution fails with the
 resolution error: `runtime_unavailable` or the resolver's refusal, with the
-capability, the contract and what was looked for. A write queues its record
+capability, the contract and what was looked for. Starting a sink or a
+one-line adoption (`LOG-S17`) never waits and never fails for an absent
+runtime. Each language's check call (Go `Handler.Check`, Python `check`,
+JavaScript `check`, Rust `Started::check`, C++ `StartedLogging::check`)
+waits for the binding within the caller's deadline, or as long as the
+runtime answers when the caller gives none, and reports the resolution
+error. A write queues its record
 at once in the bounded queue of `LOG-S12`, and the log statement never waits
 on resolution or on a runtime start. The queue binds in the background,
 retries with `LOG-S12`'s backoff and reports the error through `LOG-S13`.
 A stopped installed runtime is started in the background, one start at a
 time; after a failed start the next waits 5 s, doubling up to 1 min.
 Closing a sink that never bound tries to bind once more within the caller's
-deadline; when that fails, every queued record is counted failed and close
-returns the resolution error. Writing the
+deadline, or, when the caller gives none, until the runtime answers: a runtime
+proving a program it has not seen before may take seconds on a busy machine,
+and the resolution itself sets no time of its own. When that binding fails,
+every queued record is counted failed and close reports how many records
+were not delivered and the resolution error: Go returns it, and Python,
+JavaScript, Rust and C++ count the records failed and write one
+standard-error line. Writing the
 record to the standard error stream, a file or a discarding sink in its
 place would hide the missing runtime from the operator who enabled
 logging, and the ruling names that substitution a defect. A fallback is the
@@ -480,11 +491,12 @@ day. The store restores daily budget use from those indexes at each start.
 **[LOG-S17] One statement adopts logging.** Each language's adoption is one
 statement after the import (designs/0.9.0/logging.md L2). The generator
 emits it from `logging.thrift`: the sink marked `adopt = "true"` and the
-`crash_hook` method. The statement resolves `abstraction.logging/sink@1`,
-attaches the language's existing asynchronous handler (`LOG-S12`) to the
-language's own logger where it has one, resolves
-`abstraction.logging/crash@1` and installs the generated crash hook
-(`LOG-S18`). The handle `start` returns is `Started`; C++ spells it
+`crash_hook` method. The statement returns at once. It attaches the
+language's existing asynchronous handler (`LOG-S12`) to the language's own
+logger where it has one and installs the generated crash hook (`LOG-S18`).
+The handler resolves `abstraction.logging/sink@1` in the background, and
+`abstraction.logging/crash@1` resolves after the sink binds or when a crash
+is reported. The handle `start` returns is `Started`; C++ spells it
 `StartedLogging` beside `start_logging`. Its `debug`, `info`, `warn` and
 `error` write at `logging.thrift`'s `level_debug` to `level_error`.
 
@@ -496,13 +508,15 @@ language's own logger where it has one, resolves
 | Rust | `abstraction_facade_logging::start("my-app")?` | the returned `Started`, and `logger()`; with `log-over-abstraction-logging`, `log`'s macros |
 | C++ | `abstraction::facade::start_logging("my-app")` | the returned `StartedLogging` |
 
-- With no runtime, Python, JavaScript, Rust and C++ raise, reject or return
-  the facade's resolution error (`LOG-S11`) and install nothing. Go binds
-  lazily as `Default` does: the handler's standard-error line names the
-  resolution error, and `Stop` writes it once more.
+- With no runtime, the statement in every language starts and binds lazily
+  as Go's `Default` does (`LOG-S11`): the handler's standard-error line
+  names the resolution error, the check call returns it, and closing
+  reports the records that were not delivered. Code that caught the
+  resolution error around the statement keeps running; that catch never
+  triggers.
 - A runtime that offers the sink and refuses `crash@1` keeps logging. The
-  statement writes one WARN record saying crash reports are unavailable and
-  installs no hook.
+  adoption writes one WARN record saying crash reports are unavailable once
+  it learns of the refusal, and crashes are not reported.
 - Each language also takes an explicit machine or resolver, for tests and
   applications that name their runtime.
 
