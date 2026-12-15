@@ -15,6 +15,7 @@ import (
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
 	"github.com/openabstractions/abstraction-facade/go-core/resolverhost"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
 )
@@ -48,7 +49,7 @@ func TestDefaultWithNativeWritesLocallyWithoutOA(t *testing.T) {
 	logger := slog.New(h)
 	logger.Info("worker started", "component", "indexer")
 	logger.Warn("disk nearly full", "drive", "D:")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	counts, err := h.Close(ctx)
 	if err != nil {
@@ -123,7 +124,7 @@ func TestNativeFallbackHandsOverWhenTheServiceIsOffered(t *testing.T) {
 	if r := receive(t, records); r.Msg != "after the service" {
 		t.Fatalf("service got %q", r.Msg)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	counts, err := h.Close(ctx)
 	if err != nil || counts.Native != 1 || counts.Written != 1 {

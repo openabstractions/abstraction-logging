@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	watch "github.com/openabstractions/abstraction-watch/go"
 	"os"
@@ -16,7 +17,7 @@ import (
 
 func waitObservers(t *testing.T, s *FileSink, n int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := testwait.Deadline(t)
 	for {
 		actual := s.historyGate.Waiting()
 		if actual == n {
@@ -65,7 +66,7 @@ func TestObserveRecheckedRefusesWithdrawnAuthority(t *testing.T) {
 		if !errors.Is(r.e, withdrawn) || len(r.p.Records) != 0 {
 			t.Fatalf("withdrawn authority returned %+v %v", r.p, r.e)
 		}
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("write did not wake the waiter")
 	}
 	waitObservers(t, s, 0)
@@ -101,7 +102,7 @@ func TestObservationNotifyCapacityCancelAndShutdown(t *testing.T) {
 			if e = <-errs; e != nil {
 				t.Fatal(e)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Fatal("write did not notify")
 		}
 	}
@@ -126,7 +127,7 @@ func TestObservationNotifyCapacityCancelAndShutdown(t *testing.T) {
 		if p.Outcome != wire.PageOutcomeUnavailable {
 			t.Fatalf("closed %+v", p)
 		}
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		t.Fatal("close did not wake")
 	}
 	waitObservers(t, s, 0)
@@ -184,7 +185,7 @@ func TestObservationCapturedGenerationSurvivesEarlyWrite(t *testing.T) {
 		if len(p.Records) != 1 {
 			t.Fatalf("reread %+v", p)
 		}
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		t.Fatal("notification lost")
 	}
 }
@@ -219,7 +220,7 @@ func TestObservationExpiryRereadsWithoutNotification(t *testing.T) {
 		if len(p.Records) != 1 || p.Records[0].Msg != "expiry" {
 			t.Fatalf("expiry did not reread %+v", p)
 		}
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("expiry blocked")
 	}
 }
@@ -267,7 +268,7 @@ func TestHistoryEndCursorBeginsAtTheCurrentEnd(t *testing.T) {
 		if observed.Outcome != wire.PageOutcomePage || len(observed.Records) != 1 || observed.Records[0].Msg != "new-2" || observed.Next == end {
 			t.Fatalf("observe from end: %+v", observed)
 		}
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("observation from end was not notified")
 	}
 	expired, _ := s.ObserveContext(context.Background(), end, 256, 65536, 10)

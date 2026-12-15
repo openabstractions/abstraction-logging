@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/budget"
 
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
@@ -195,7 +196,7 @@ func (r packageReceiver) Prepare(request wire.PackageRequest) (wire.PackagePrepa
 			}
 			p.finish(id, path, size, err)
 		}()
-		ctx, cancel := context.WithTimeout(parent, packageBuildTimeout)
+		ctx, cancel := budget.Within(parent, 0, packageBuildTimeout)
 		defer cancel()
 		path, size, err = build.write(ctx, p, id)
 	}()

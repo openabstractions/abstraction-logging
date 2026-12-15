@@ -3,13 +3,13 @@ package store
 import (
 	"bytes"
 	"errors"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	logging "github.com/openabstractions/abstraction-logging/go"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 )
 
@@ -44,7 +44,7 @@ func TestLogOversizeOneByteMessage(t *testing.T) {
 	select {
 	case <-done:
 		s.Close()
-	case <-time.After(250 * time.Millisecond):
+	case <-testwait.After(t):
 		s.Close()
 		t.Fatal("Write never shrinks a one-byte message when metadata exceeds MaxLine")
 	}

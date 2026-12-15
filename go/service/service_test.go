@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
@@ -65,7 +66,7 @@ func TestGeneratedDispatchRejectsBeforeProvider(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("host did not stop")
 		}
 	}()
@@ -93,7 +94,7 @@ func TestGeneratedDispatchRejectsBeforeProvider(t *testing.T) {
 		}
 		select {
 		case <-failures:
-		case <-time.After(time.Second):
+		case <-testwait.After(t):
 			t.Fatal("missing service refusal")
 		}
 		select {
@@ -119,7 +120,7 @@ func TestGeneratedDispatchRejectsBeforeProvider(t *testing.T) {
 		if observed.Exe == "" || observed.Program != "" {
 			t.Fatalf("service stamp must set exe and leave program empty: %+v", observed)
 		}
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		t.Fatal("valid request did not reach provider")
 	}
 }

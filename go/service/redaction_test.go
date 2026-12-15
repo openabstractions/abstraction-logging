@@ -15,6 +15,7 @@ import (
 	"time"
 
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
@@ -106,7 +107,7 @@ func testLogRecord(level int64, msg string) wire.Record {
 // waitRing waits until the ring holds n records.
 func waitRing(t *testing.T, s *logstore.FileSink, n int) []logstore.MemoryRecord {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := testwait.Deadline(t)
 	for {
 		page := s.ReadMemory(logstore.MemoryQuery{Limit: 256})
 		if len(page.Records) >= n || time.Now().After(deadline) {

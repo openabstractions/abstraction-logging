@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/openabstractions/abstraction-identity/listen"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"runtime"
 	"sync"
 	"testing"
-	"time"
 )
 
 type observingSink struct {
@@ -58,7 +58,7 @@ func observationHost(t *testing.T, out logstore.Sink, denied bool) (*Host, strin
 			if e != nil {
 				t.Error(e)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("observation host did not drain")
 		}
 	})
@@ -87,7 +87,7 @@ func TestObservationGeneratedServiceWakeAndShutdown(t *testing.T) {
 	}()
 	select {
 	case <-s.entered:
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("observer not entered")
 	}
 	if e = wire.NewSinkClient(frameClient(endpoint)).Write(testLogRecord(1, "observed IPC")); e != nil {
@@ -100,7 +100,7 @@ func TestObservationGeneratedServiceWakeAndShutdown(t *testing.T) {
 		if r.e != nil || len(p.Records) != 1 || p.Records[0].Msg != "observed IPC" {
 			t.Fatalf("observe %+v %v", p, r.e)
 		}
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("no notification")
 	}
 	// Same reusable observer gets a fresh budget; host cancellation drains its wait.
@@ -114,7 +114,7 @@ func TestObservationGeneratedServiceWakeAndShutdown(t *testing.T) {
 		if r.e == nil {
 			t.Fatalf("shutdown returned success %+v", r.p)
 		}
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("shutdown left wait alive")
 	}
 }

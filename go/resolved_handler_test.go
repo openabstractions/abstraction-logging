@@ -16,6 +16,7 @@ import (
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
 	"github.com/openabstractions/abstraction-facade/go-core/resolverhost"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
@@ -116,7 +117,7 @@ func receive(t *testing.T, records recordChan) logstore.Record {
 	select {
 	case r := <-records:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("no record reached the service")
 		return logstore.Record{}
 	}
@@ -139,7 +140,7 @@ func TestExplicitHandlerResolvesEagerly(t *testing.T) {
 	skipWithoutProgramProof(t)
 	logEndpoint, records := startLogService(t, "lrv")
 	resolver := startResolver(t, "lrr", logEndpoint, true)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	handler, err := resolveExplicit(ctx, "eager", resolver, thisProgram(t))
 	if err != nil {
@@ -160,7 +161,7 @@ func TestExplicitHandlerReportsTypedRefusal(t *testing.T) {
 	skipWithoutProgramProof(t)
 	logEndpoint, _ := startLogService(t, "lnr")
 	resolver := startResolver(t, "lnrr", logEndpoint, false)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	handler, err := resolveExplicit(ctx, "refused", resolver, thisProgram(t))
 	var refusal *resolution.Error
@@ -178,7 +179,7 @@ func TestExplicitHandlerReportsTypedRefusal(t *testing.T) {
 // resolver endpoint nobody listens on gives no handler and runtime_unavailable.
 func TestExplicitHandlerWithNoRuntimeIsTheResolutionError(t *testing.T) {
 	nobody := listen.Endpoint(fmt.Sprintf("lnobody-%d", os.Getpid()))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	handler, err := resolveExplicit(ctx, "absent", nobody, thisProgram(t))
 	var refused *resolution.Error
@@ -207,7 +208,7 @@ func TestExplicitHandlerRefusesAnotherServer(t *testing.T) {
 	resolver := startResolver(t, "lwsr", logEndpoint, true)
 	wrong := thisProgram(t)
 	wrong.Program = wrong.Program + ".not-this-program"
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	if handler, err := resolveExplicit(ctx, "wrong", resolver, wrong); handler != nil || err == nil {
 		t.Fatalf("resolved against an untrusted server: %v %v", handler, err)

@@ -7,6 +7,7 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"os"
@@ -68,7 +69,7 @@ func TestUsageThroughGeneratedServiceRechecksReadAuthority(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("host did not stop")
 		}
 	}()
@@ -118,7 +119,7 @@ func TestHistoryThroughGeneratedService(t *testing.T) {
 					if err != nil {
 						t.Error(err)
 					}
-				case <-time.After(3 * time.Second):
+				case <-testwait.After(t):
 					t.Error("host did not stop")
 				}
 			}()

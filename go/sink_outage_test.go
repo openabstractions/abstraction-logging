@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 )
 
 // outageSink is the sink-outage fault (conformance/faults/sink-outage): while
@@ -286,7 +287,7 @@ func TestSinkOutageFixture(t *testing.T) {
 						t.Fatalf("step %d counts %+v, want %+v", i, got, *step.Counts)
 					}
 				case step.Close:
-					c, err := closeWithin(t, sink, 5*time.Second)
+					c, err := closeWithin(t, sink, testwait.Remaining(t))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -423,7 +424,7 @@ func TestAsyncSinkBurstDuringOutageDropsTheNewestAndTheGapCarriesTheCount(t *tes
 	}
 	eventually(t, "a retry during the outage", func() bool { _, rebinds := inner.snapshot(); return s.Counts().Failing && rebinds >= 2 })
 	inner.set(false)
-	final, err := closeWithin(t, s, 10*time.Second)
+	final, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +457,7 @@ func TestAsyncSinkWithoutCallbacksReportsTwoLinesOnStandardError(t *testing.T) {
 		eventually(t, "a retry", func() bool { _, rebinds := inner.snapshot(); return rebinds >= 3 })
 		inner.set(false)
 		var err error
-		if counts, err = closeWithin(t, s, 5*time.Second); err != nil {
+		if counts, err = closeWithin(t, s, testwait.Remaining(t)); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -485,7 +486,7 @@ func TestAsyncSinkCloseAtTheDeadlineDuringAnOutageCountsAbandoned(t *testing.T) 
 		}
 	}
 	eventually(t, "the failure", func() bool { return s.Counts().Failing })
-	c, err := closeWithin(t, s, 100*time.Millisecond)
+	c, err := closeWithin(t, s, testwait.UnderTest(100*time.Millisecond))
 	if !errors.Is(err, ErrCloseDeadline) {
 		t.Fatalf("close: %v", err)
 	}
@@ -531,7 +532,7 @@ func TestAsyncSinkDropDuringTheDrainIsReportedByTheNextFailuresGapRecord(t *test
 	inner.releaseHeld()
 	eventually(t, "the second failure", func() bool { c := s.Counts(); return c.Failing && c.Written == 1 })
 	inner.set(false)
-	final, err := closeWithin(t, s, 5*time.Second)
+	final, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}

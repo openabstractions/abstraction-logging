@@ -12,6 +12,7 @@ import (
 	"time"
 
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
@@ -278,7 +279,7 @@ func TestSourceReaderRightsBeforeProbeAndRead(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("source host did not stop")
 		}
 	}()
@@ -338,7 +339,7 @@ func TestSourceReaderChecksStartAtEndRightsBeforeAndAfterProbe(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("source host did not stop")
 		}
 	}()
@@ -360,7 +361,7 @@ func TestSourceReaderChecksStartAtEndRightsBeforeAndAfterProbe(t *testing.T) {
 	}()
 	select {
 	case <-fixture.endWait:
-	case <-time.After(2 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("current-position adapter did not block")
 	}
 	denied.Store(true)
@@ -370,7 +371,7 @@ func TestSourceReaderChecksStartAtEndRightsBeforeAndAfterProbe(t *testing.T) {
 		if refused.err != nil || refused.page.Outcome != wire.HistoryPageOutcomeNotPermitted || len(refused.page.Records) != 0 || refused.page.Next != "" || refused.page.AtEnd {
 			t.Fatalf("revoked current-end returned %+v, %v", refused.page, refused.err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("blocked current-position query did not finish")
 	}
 }
@@ -406,7 +407,7 @@ func TestSourceReaderRechecksRightsAfterBlockedRead(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("source host did not stop")
 		}
 	}()
@@ -422,7 +423,7 @@ func TestSourceReaderRechecksRightsAfterBlockedRead(t *testing.T) {
 	}()
 	select {
 	case <-fixture.readWait:
-	case <-time.After(2 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("adapter read did not block")
 	}
 	denied.Store(true)
@@ -432,7 +433,7 @@ func TestSourceReaderRechecksRightsAfterBlockedRead(t *testing.T) {
 		if refused.err != nil || refused.page.Outcome != wire.HistoryPageOutcomeNotPermitted || len(refused.page.Records) != 0 || refused.page.Next != "" || refused.page.AtEnd {
 			t.Fatalf("revoked read returned %+v, %v", refused.page, refused.err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("blocked read did not finish")
 	}
 }

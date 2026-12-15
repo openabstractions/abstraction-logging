@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"golang.org/x/sys/windows"
 )
 
@@ -133,7 +134,7 @@ func TestWindowsEventRowsUsePublisherMessageOrPlainFormWithOneLine(t *testing.T)
 // through the Event Log API: the services Windows ships register message
 // resources, and their rows carry the formatted message.
 func TestWindowsEventLogAPIFormatsSystemMessages(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	events, _, err := wevtapiEventLog{}.query(ctx, "System", "", 200, true, nativeCommandOutputLimit)
 	if err != nil {
@@ -314,7 +315,7 @@ func TestWindowsEventLogAPIReadsWrittenEventsByWindowAndCursor(t *testing.T) {
 	source := nativePlatformSourceAdapters(nil)["windows/application"].(*windowsEventSource)
 	var lines []string
 	source.setReport(func(err error) { lines = append(lines, err.Error()) })
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	if descriptor, err := source.Describe(ctx); err != nil || descriptor.Availability.String() != "available" {
 		t.Fatalf("descriptor %+v, %v", descriptor, err)

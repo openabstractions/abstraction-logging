@@ -13,6 +13,7 @@ import (
 
 	"github.com/openabstractions/abstraction-facade/go-core/bootstrap"
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 )
 
 // VISION.md 2026-09-16, "An adopted capability with no runtime fails, like a
@@ -79,7 +80,7 @@ func TestAdoptedSinkWithNoRuntimeFailsWithTheResolutionError(t *testing.T) {
 	if !strings.HasPrefix(check.Error(), "service resolution: runtime_unavailable: abstraction.logging/sink@1") {
 		t.Fatalf("message %q", check)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	counts, err := handler.Close(ctx)
 	if !errors.As(err, &refused) || refused.Status != resolution.RuntimeUnavailable || counts.Failed != 1 || counts.Written != 0 {
@@ -98,7 +99,7 @@ func TestQuickstartCloseWithNoRuntimeReturnsTheResolutionError(t *testing.T) {
 	if strings.Contains(stderr, "worker started") {
 		t.Fatalf("logging wrote the record to stderr: %q", stderr)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	counts, err := h.Close(ctx)
 	var refused *resolution.Error
@@ -128,7 +129,7 @@ func TestCloseWithNothingLoggedReturnsNil(t *testing.T) {
 func TestAdoptedSinkClosedBeforeFirstRecordRefusesLaterRecords(t *testing.T) {
 	handler := Default("closed-early")
 	sink := handler.sink.(*adoptedSink)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	if _, err := handler.Close(ctx); err != nil {
 		t.Fatalf("Close with nothing queued returned %v", err)

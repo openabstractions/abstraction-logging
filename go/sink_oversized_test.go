@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
@@ -112,7 +113,7 @@ func TestOversizedRecordFixture(t *testing.T) {
 						return c.Queued == 0 && c.Written+c.Failed+c.Abandoned == c.Accepted
 					})
 				case step.Close:
-					c, err := closeWithin(t, sink, 5*time.Second)
+					c, err := closeWithin(t, sink, testwait.Remaining(t))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -170,7 +171,7 @@ func TestRecordTheCodecRefusesLeavesTheQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c, err := closeWithin(t, sink, 5*time.Second)
+	c, err := closeWithin(t, sink, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestWriterCutsTheMessageAtMaxMessageBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := closeWithin(t, sink, 5*time.Second); err != nil {
+	if _, err := closeWithin(t, sink, testwait.Remaining(t)); err != nil {
 		t.Fatal(err)
 	}
 	delivered, _ := inner.snapshot()

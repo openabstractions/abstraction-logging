@@ -97,7 +97,7 @@ func TestMemoryGateWakesOnAdmission(t *testing.T) {
 	}()
 	var page MemoryPage
 	started := time.Now()
-	outcome, err := s.MemoryGate().Wait(context.Background(), 10*time.Second, watch.Probe{
+	outcome, err := s.MemoryGate().Wait(context.Background(), watch.MaxWait, watch.Probe{
 		Read: func() (bool, error) {
 			page = s.ReadMemory(MemoryQuery{After: after, Limit: 256})
 			return len(page.Records) > 0, nil

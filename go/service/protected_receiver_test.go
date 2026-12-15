@@ -13,6 +13,7 @@ import (
 	"time"
 
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
@@ -87,7 +88,7 @@ func protectedHost(t *testing.T, p ProtectedSourceReads, refuse *atomic.Bool) *w
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("source host did not stop")
 		}
 	})

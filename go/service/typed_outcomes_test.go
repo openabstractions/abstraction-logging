@@ -11,6 +11,7 @@ import (
 	"time"
 
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
@@ -70,7 +71,7 @@ func recoverySourceHost(t *testing.T, adapter SourceAdapter, policy SourcePolicy
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("source host did not stop")
 		}
 	})

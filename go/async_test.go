@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	"log/slog"
 	"strings"
@@ -99,7 +100,7 @@ func closeWithin(t *testing.T, s *AsyncSink, d time.Duration) (AsyncCounts, erro
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := testwait.Deadline(t)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -119,7 +120,7 @@ func TestAsyncSinkDeliversInOrderAndDrainsOnClose(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c, err := closeWithin(t, s, 5*time.Second)
+	c, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestAsyncSinkDeliversInOrderAndDrainsOnClose(t *testing.T) {
 	if err := s.Write(asyncRecord("late")); !errors.Is(err, ErrSinkClosed) {
 		t.Fatalf("write after close: %v", err)
 	}
-	if again, err := closeWithin(t, s, time.Second); err != nil || again != c {
+	if again, err := closeWithin(t, s, testwait.Remaining(t)); err != nil || again != c {
 		t.Fatalf("second close: %+v, %v", again, err)
 	}
 }
@@ -179,7 +180,7 @@ func TestAsyncSinkOverflowDropsNewestCountedAndReported(t *testing.T) {
 	if err := s.Write(asyncRecord("after drain")); err != nil {
 		t.Fatalf("accept after drain: %v", err)
 	}
-	final, err := closeWithin(t, s, 5*time.Second)
+	final, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +199,7 @@ func TestAsyncSinkStalledServiceCloseDeadlineCancelsAndAbandons(t *testing.T) {
 	}
 	<-inner.started
 	began := time.Now()
-	_, err := closeWithin(t, s, 100*time.Millisecond)
+	_, err := closeWithin(t, s, testwait.UnderTest(100*time.Millisecond))
 	if !errors.Is(err, ErrCloseDeadline) {
 		t.Fatalf("close: %v", err)
 	}
@@ -263,7 +264,7 @@ func TestAsyncSinkFailureAndRecoveryReportedOncePerTransition(t *testing.T) {
 		}
 	}
 	close(ready) // The first failure snapshot must describe the complete five-record batch.
-	c, err := closeWithin(t, s, 5*time.Second)
+	c, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +316,7 @@ func TestAsyncSinkWriteTimeoutRetriesHungDeliveriesUntilTheyReturn(t *testing.T)
 	if err := s.Write(asyncRecord("after")); err != nil {
 		t.Fatal(err)
 	}
-	c, err := closeWithin(t, s, 5*time.Second)
+	c, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +341,7 @@ func TestAsyncSinkWriteTimeoutNeverCallsAnUncancellableInnerConcurrently(t *test
 		t.Fatalf("%d concurrent deliveries while u0 was still running", calls)
 	}
 	close(inner.release)
-	c, err := closeWithin(t, s, 5*time.Second)
+	c, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil || c.Written != 5 || c.Failed != 0 || c.Failing {
 		t.Fatalf("close %+v, %v", c, err)
 	}
@@ -391,7 +392,7 @@ func TestAsyncSinkConcurrentWritersAccountForEveryRecord(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
-	c, err := closeWithin(t, s, 10*time.Second)
+	c, err := closeWithin(t, s, testwait.Remaining(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +406,7 @@ func TestAsyncSinkUnderSlogHandler(t *testing.T) {
 	s := NewAsyncSink(inner, AsyncOptions{Capacity: 16})
 	logger := slog.New(NewHandler(s, &Options{Program: "async-test"}))
 	logger.Info("through slog", "k", "v")
-	if _, err := closeWithin(t, s, 5*time.Second); err != nil {
+	if _, err := closeWithin(t, s, testwait.Remaining(t)); err != nil {
 		t.Fatal(err)
 	}
 	if len(inner.records) != 1 || inner.records[0].Msg != "through slog" || inner.records[0].Attrs["k"] != "v" || inner.records[0].Identity[0].Program != "async-test" {

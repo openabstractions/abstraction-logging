@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"os/exec"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ import (
 // window in both directions, and by cursor from a baseline taken before it.
 func TestOSLogReadsALoggedEntryByWindowAndCursor(t *testing.T) {
 	source := nativePlatformSourceAdapters(execNativeCommandRunner{})[oslogSourceID].(*oslogSource)
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	if d, err := source.Describe(ctx); err != nil || d.Availability.String() != "available" {
 		t.Fatalf("descriptor %+v, %v", d, err)

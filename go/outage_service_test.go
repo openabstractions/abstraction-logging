@@ -13,6 +13,7 @@ import (
 	"github.com/openabstractions/abstraction-facade/go-core/resolution"
 	"github.com/openabstractions/abstraction-facade/go-core/resolverhost"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	logging "github.com/openabstractions/abstraction-logging/go"
 	"github.com/openabstractions/abstraction-logging/go/service"
@@ -81,7 +82,7 @@ func TestBoundHandlerDeliversRecordsLoggedWhileTheRuntimeRestarts(t *testing.T) 
 	skipWithoutProgramProof(t)
 	runtime := newFakeRuntime(t, "lout")
 	runtime.start()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	handler, err := resolveExplicit(ctx, "outage", runtime.resolver, thisProgram(t))
 	if err != nil {
@@ -122,7 +123,7 @@ func TestBoundHandlerDeliversRecordsLoggedWhileTheRuntimeRestarts(t *testing.T) 
 
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := testwait.Deadline(t)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)

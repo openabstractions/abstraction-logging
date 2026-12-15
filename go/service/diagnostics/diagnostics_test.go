@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	logging "github.com/openabstractions/abstraction-logging/go"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
@@ -112,7 +113,7 @@ func TestResolveDiagnosticsReportsShutdownFailureOnce(t *testing.T) {
 	queue := logging.NewAsyncSink(sink, logging.AsyncOptions{})
 	defer func() {
 		close(sink.release)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := testwait.ContextFrom(t, context.Background())
 		defer cancel()
 		if _, err := queue.Close(ctx); err != nil {
 			t.Fatal("fixture worker did not join", err)

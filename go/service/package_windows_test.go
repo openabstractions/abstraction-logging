@@ -19,6 +19,7 @@ import (
 	"time"
 
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
@@ -34,7 +35,7 @@ func readPackage(t *testing.T, ep string, request wire.PackageRequest) []byte {
 		t.Fatalf("Prepare: %+v %v", prepared, err)
 	}
 	var out []byte
-	deadline := time.Now().Add(time.Minute)
+	deadline := testwait.Deadline(t)
 	for {
 		// Read waits for the preparation (ruling 2026-11-23, section 1).
 		chunk, err := packages.Read(prepared.ID, int64(len(out)), 3000)
@@ -439,7 +440,7 @@ func TestDebugPackageIsTheRequestersAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.finish(id, path, 3, nil)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := testwait.Deadline(t)
 	for {
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			break

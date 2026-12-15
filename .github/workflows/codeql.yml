@@ -198,8 +198,12 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_abstraction_job_acceptance=TRUE \
             -DCMAKE_DISABLE_FIND_PACKAGE_abstraction_model=TRUE
           cmake --build "$RUNNER_TEMP/native" --parallel 2
-          capability="${REPOSITORY#abstraction-}"
-          printf '#include <abstraction/%s/client.hpp>\nint main() { return 0; }\n' "$capability" > "$REPOSITORY/cpp/codeql_client.cpp"
+          # Every header the repository publishes, as an adopter includes it.
+          headers=$(for root in "$REPOSITORY/cpp/include" "$REPOSITORY/cpp"; do
+            [ -d "$root/abstraction" ] && (cd "$root" && find abstraction -name '*.h' -o -name '*.hpp') || true
+          done | sort -u)
+          [ -n "$headers" ] || { echo 'The repository publishes no C++ header'; exit 1; }
+          { printf '#include <%s>\n' $headers; echo 'int main() { return 0; }'; } > "$REPOSITORY/cpp/codeql_client.cpp"
           includes=(-I "$REPOSITORY/cpp/include" -I "$REPOSITORY/cpp" -I abstraction-identity/cpp/include -I abstraction-identity/cpp)
           for sibling in abstraction-*/; do
             sibling="${sibling%/}"

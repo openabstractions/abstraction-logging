@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
 
@@ -78,7 +79,7 @@ func TestNativeCommandHelperWritesForever(t *testing.T) {
 // the bound is stopped, and its complete leading lines come back with
 // errNativeOutputLimit.
 func TestRunNativeCommandStopsAtOutputBound(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	started := time.Now()
 	env := append(os.Environ(), "OA_TEST_NATIVE_WRITE_FOREVER=1")

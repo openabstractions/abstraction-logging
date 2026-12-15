@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	"path/filepath"
@@ -26,7 +27,7 @@ func TestObservationDisconnectReleasesSlot(t *testing.T) {
 	go func() { _, e := c.WithContext(ctx).Observe("", 1, 65536, 30000); done <- e }()
 	select {
 	case <-s.entered:
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("provider wait not entered")
 	}
 	for held := time.Now().Add(3 * time.Second); s.HistoryGate().Waiting() != 1 && time.Now().Before(held); {
@@ -41,10 +42,10 @@ func TestObservationDisconnectReleasesSlot(t *testing.T) {
 		if !errors.Is(e, context.Canceled) {
 			t.Fatal(e)
 		}
-	case <-time.After(2 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("caller did not cancel")
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := testwait.Deadline(t)
 	for s.HistoryGate().Waiting() != 0 || len(h.calls) != 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("disconnected caller retained observer=%d calls=%d", s.HistoryGate().Waiting(), len(h.calls))

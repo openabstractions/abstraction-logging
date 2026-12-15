@@ -8,8 +8,8 @@ import (
 	"os"
 	"runtime"
 	"testing"
-	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 )
 
@@ -43,24 +43,24 @@ func TestAdmissionStopsBeforeProviderDrains(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(time.Second):
+		case <-testwait.After(t):
 			t.Error("host failed to drain")
 		}
 		select {
 		case <-callDone:
-		case <-time.After(3 * time.Second):
+		case <-testwait.After(t):
 			t.Error("client failed to finish")
 		}
 	}()
 	select {
 	case <-sink.entered:
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		t.Fatal("write never reached provider")
 	}
 	h.Close()
 	select {
 	case <-stopped:
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		t.Fatal("readiness waits for blocked provider")
 	}
 	select {

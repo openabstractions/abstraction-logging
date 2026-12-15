@@ -8,6 +8,7 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 	logstore "github.com/openabstractions/abstraction-logging/go/service/store"
 	watch "github.com/openabstractions/abstraction-watch/go"
@@ -75,7 +76,7 @@ func applicationTestHostWithSink(t *testing.T, policy ApplicationHistoryPolicy, 
 				if err != nil {
 					t.Error(err)
 				}
-			case <-time.After(3 * time.Second):
+			case <-testwait.After(t):
 				t.Error("application host did not stop")
 			}
 			sink.Close()
@@ -230,6 +231,9 @@ func TestApplicationHistoryEmptyProgressAndTargetBoundCursor(t *testing.T) {
 		t.Fatalf("foreign selection: %+v %v", gap, err)
 	}
 	forged := p.Next[:len(p.Next)-2] + "AA"
+	if forged == p.Next {
+		forged = p.Next[:len(p.Next)-2] + "BA"
+	}
 	gap, err = r.Read(target, forged, 1, 512)
 	if err != nil || gap.Outcome != wire.HistoryPageOutcomeGap {
 		t.Fatalf("forged: %+v %v", gap, err)
@@ -310,7 +314,7 @@ func TestApplicationHistoryPolicyRunsOutsideSinkLockAndRevokesEmptyPage(t *testi
 		page, err := o.Observe(target, p.Next, 1, 512, 250)
 		result <- reply{page, err}
 	}()
-	deadline := time.Now().Add(time.Second)
+	deadline := testwait.Deadline(t)
 	for calls.Load() == baseline && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
@@ -381,7 +385,7 @@ func TestApplicationSinkStampComesOnlyFromNativeReceivingPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rows []logstore.HistoryRow
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := testwait.Deadline(t)
 	for time.Now().Before(deadline) {
 		scan, err := s.ScanApplicationHistory("")
 		if err != nil {
@@ -418,7 +422,7 @@ func TestApplicationObserverDisconnectReleasesCapacity(t *testing.T) {
 		_, err := observer.WithContext(ctx).Observe(wire.ApplicationLogTarget{Selection: wire.ApplicationLogSelectionAllApps}, "", 1, 512, 30000)
 		done <- err
 	}()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := testwait.Deadline(t)
 	for gateOf(h).Waiting() == 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
@@ -429,7 +433,7 @@ func TestApplicationObserverDisconnectReleasesCapacity(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: %v", err)
 	}
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = testwait.Deadline(t)
 	for (gateOf(h).Waiting() != 0 || len(h.calls) != 0) && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}

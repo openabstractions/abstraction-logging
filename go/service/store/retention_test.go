@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/openabstractions/abstraction-identity/fileid"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	wire "github.com/openabstractions/abstraction-logging/go/abstraction/logging"
 )
 
@@ -390,7 +391,7 @@ func TestRetentionConcurrentWritersReadersAndObservation(t *testing.T) {
 		if page.Outcome != wire.PageOutcomePage || len(page.Records) != 1 || page.Records[0].Msg != "observe" {
 			t.Fatalf("rotation notification: %+v", page)
 		}
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("retained write did not notify observer")
 	}
 	join := s.MaintainRetention(ctx, nil)
@@ -585,7 +586,7 @@ func TestRetentionOwnerProcessExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestRetentionOwnerProcessExit$")
 	cmd.Env = append(os.Environ(), helper+"="+path)
